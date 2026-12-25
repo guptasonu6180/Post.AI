@@ -1,0 +1,172 @@
+@page "/series/{Id:guid}"
+@rendermode InteractiveServer
+@attribute [Authorize]
+@inject IAgentRepository AgentRepo
+@inject SeriesPlanningService PlanningService
+@inject AuthenticationStateProvider AuthState
+
+<PageTitle>Series Scripts — StoryPoster</PageTitle>
+
+<a href="/series" style="font-size:13px;">← Back to Series Planner</a>
+
+@if (_series is null)
+{
+    <div class="sp-card" style="margin-top:16px;">Series not found.</div>
+}
+else
+{
+    <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-top:10px; margin-bottom:20px;">
+        <div>
+            <h1>@_series.Title</h1>
+            <p class="sp-subtitle" style="margin-bottom:0;">
+                @_series.ContentType · @_series.LanguageCode · @_series.PartCount parts · Timezone: @_series.TimeZoneId
+            </p>
+        </div>
+        <span class="sp-badge">@_series.Status</span>
+    </div>
+
+    @if (!string.IsNullOrEmpty(_message))
+    {
+        <div class="sp-alert-ok">@_message</div>
+    }
+    @if (!string.IsNullOrEmpty(_error))
+    {
+        <div class="sp-alert">@_error</div>
+    }
+
+    @foreach (var ep in _series.Episodes.OrderBy(e => e.PartNumber))
+    {
+        <div class="sp-card" style="margin-bottom:16px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                <div>
+                    <strong style="font-size:16px;">Part @ep.PartNumber: @ep.CaptionTitle</strong>
+                    <div style="font-size:12px; color:var(--sp-muted);">
+                        Scheduled: @ep.ScheduledLocalDateTime.ToString("yyyy-MM-dd HH:mm") IST (@ep.ScheduledUtc.ToString("HH:mm") UTC)
+                    </div>
+                </div>
+                <span class="sp-badge">@ep.ApprovalStatus</span>
+            </div>
+
+            <div class="sp-form-grid">
+                <div class="sp-field">
+                    <label>Caption Title</label>
+                    <input @bind="ep.CaptionTitle" />
+                </div>
+                <div class="sp-field">
+                    <label>Tradition Type (Mythology)</label>
+                    <select @bind="ep.TraditionType">
+                        @foreach (var tt in Enum.GetValues<TraditionType>())
+                        {
+                            <option value="@tt">@tt</option>
+                        }
+                    </select>
+                </div>
+                <div class="sp-field" style="grid-column: span 2;">
+                    <label>Source Note</label>
+                    <input @bind="ep.SourceNote" placeholder="e.g., BORI Critical Edition / Folk tradition label" />
+                </div>
+            </div>
+
+            <div class="sp-field">
+                <label>Hook</label>
+                <textarea rows="2" @bind="ep.HookText"></textarea>
+            </div>
+            <div class="sp-field">
+                <label>Story Body</label>
+                <textarea rows="3" @bind="ep.StoryText"></textarea>
+            </div>
+            <div class="sp-field">
+                <label>Teaser / Lesson</label>
+                <textarea rows="2" @bind="ep.TeaserOrLessonText"></textarea>
+            </div>
+            <div class="sp-form-grid">
+                <div class="sp-field">
+                    <label>Description</label>
+                    <textarea rows="2" @bind="ep.CaptionDescription"></textarea>
+                </div>
+                <div class="sp-field">
+                    <label>Hashtags (JSON array)</label>
+                    <textarea rows="2" @bind="ep.HashtagsJson"></textarea>
+                </div>
+            </div>
+
+            @if (ep.Scenes.Count > 0)
+            {
+                <div style="margin:10px 0 14px; font-size:12px; color:var(--sp-muted);">
+                    <strong>Planned Visual Scenes (@ep.Scenes.Count):</strong>
+                    <ul style="margin:6px 0 0; padding-left:18px;">
+                        @foreach (var sc in ep.Scenes.OrderBy(x => x.SceneIndex))
+                        {
+                            <li>Scene @sc.SceneIndex (@sc.MotionPreset): @sc.ImagePrompt</li>
+                        }
+                    </ul>
+                </div>
+            }
+
+            <div style="display:flex; gap:10px;">
+                <button class="sp-btn" @onclick="() => SaveEpisodeAsync(ep)" disabled="@_busy">Save Edits</button>
+                <button class="sp-btn sp-btn-ghost" @onclick="() => RegenerateAsync(ep)" disabled="@_busy">Regenerate Script</button>
+            </div>
+        </div>
+    }
+}
+
+@code {
+    [Parameter] public Guid Id { get; set; }
+
+    private Series? _series;
+    private bool _busy;
+    private string? _message;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _series = await AgentRepo.GetSeriesWithDetailsAsync(Id);
+    }
+
+    private async Task SaveEpisodeAsync(Episode ep)
+    {
+        _message = null;
+        _error = null;
+        _busy = true;
+        try
+        {
+            var userId = (await AuthState.GetAuthenticationStateAsync()).User.Identity?.Name ?? "owner";
+            ep.RebuildFullNarration();
+            var revoked = ep.RevokeApprovalIfModified(userId, DateTimeOffset.UtcNow, "Edited in Series Script Editor.");
+            ep.UpdatedAtUtc = DateTimeOffset.UtcNow;
+            await AgentRepo.SaveChangesAsync();
+            _message = revoked
+                ? $"Saved Part {ep.PartNumber}. Prior approval was automatically revoked because content changed."
+                : $"Saved Part {ep.PartNumber}.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RegenerateAsync(Episode ep)
+    {
+        if (_series is null) return;
+        _message = null;
+        _error = null;
+        _busy = true;
+        try
+        {
+            var userId = (await AuthState.GetAuthenticationStateAsync()).User.Identity?.Name ?? "owner";
+            var res = await PlanningService.RegenerateEpisodeScriptAsync(_series.Id, ep.Id, userId);
+            if (!res.Succeeded)
+            {
+                _error = res.ErrorMessage;
+                return;
+            }
+            _series = await AgentRepo.GetSeriesWithDetailsAsync(Id);
+            _message = $"Regenerated script for Part {ep.PartNumber}.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

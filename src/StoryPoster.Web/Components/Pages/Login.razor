@@ -1,0 +1,74 @@
+@page "/login"
+@layout AuthLayout
+@attribute [AllowAnonymous]
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using StoryPoster.Infrastructure.Persistence
+@inject UserManager<ApplicationUser> UserManager
+@inject NavigationManager Navigation
+
+<PageTitle>Sign in — StoryPoster</PageTitle>
+
+<div class="sp-auth-card">
+    <div class="sp-brand" style="padding:0; margin-bottom:20px;">
+        <span class="sp-brand-mark">SP</span>
+        <div>
+            <div class="sp-brand-name">StoryPoster</div>
+            <div class="sp-brand-sub">Owner Sign In</div>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrEmpty(ErrorMessage))
+    {
+        <div class="sp-alert">@ErrorMessage</div>
+    }
+
+    <form method="post" action="/auth/login">
+        <AntiforgeryToken />
+        <div class="sp-field">
+            <label for="email">Email</label>
+            <input id="email" name="email" type="email" autocomplete="username" required />
+        </div>
+        <div class="sp-field">
+            <label for="password">Password</label>
+            <input id="password" name="password" type="password" autocomplete="current-password" required />
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; margin-bottom:18px; color:var(--sp-muted); font-size:13px;">
+            <input id="rememberMe" name="rememberMe" type="checkbox" checked />
+            <label for="rememberMe">Keep me signed in for 14 days</label>
+        </div>
+        <button type="submit" class="sp-btn" style="width:100%; padding:10px;">Sign in</button>
+    </form>
+
+    @if (!_hasOwner)
+    {
+        <p style="margin:18px 0 0; font-size:13px; color:var(--sp-muted); text-align:center;">
+            First time here? <a href="/setup">Create your owner account</a>
+        </p>
+    }
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "error")]
+    public string? ErrorCode { get; set; }
+
+    private bool _hasOwner = true;
+
+    private string? ErrorMessage => ErrorCode switch
+    {
+        "invalid_credentials" => "Invalid email or password.",
+        "locked_out" => "Account temporarily locked due to too many failed attempts.",
+        "missing_credentials" => "Please enter both email and password.",
+        "setup_closed" => "Owner setup is already completed. Please sign in.",
+        _ => null
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        _hasOwner = await UserManager.Users.AnyAsync();
+        if (!_hasOwner)
+        {
+            Navigation.NavigateTo("/setup", forceLoad: true);
+        }
+    }
+}

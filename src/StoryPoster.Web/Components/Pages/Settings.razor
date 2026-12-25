@@ -1,0 +1,123 @@
+@page "/settings"
+@rendermode InteractiveServer
+@attribute [Authorize]
+@inject IAgentRepository AgentRepo
+@inject IAgentChatClientResolver ClientResolver
+
+<PageTitle>Settings &amp; Limits — StoryPoster</PageTitle>
+
+<h1>Settings &amp; AI Spending Limits</h1>
+<p class="sp-subtitle">Switch your AI Manager provider (Mock, Claude, Gemini) and enforce hard daily/monthly spending caps. API keys are never stored in the database or source code.</p>
+
+@if (!string.IsNullOrEmpty(_savedMsg))
+{
+    <div class="sp-alert-ok">@_savedMsg</div>
+}
+
+@if (_settings is not null)
+{
+    <div class="sp-card" style="margin-bottom:20px;">
+        <h2 style="margin:0 0 14px; font-size:17px;">AI Manager Provider &amp; Hard Caps</h2>
+        <div class="sp-form-grid">
+            <div class="sp-field">
+                <label>Active AI Manager Provider</label>
+                <select @bind="_settings.ActiveAgentProvider">
+                    @foreach (var p in _providers)
+                    {
+                        <option value="@p.ProviderName">@p.ProviderName (@(p.IsConfigured ? "Ready" : "Needs API key"))</option>
+                    }
+                </select>
+            </div>
+            <div class="sp-field">
+                <label>Model Name</label>
+                <input @bind="_settings.ActiveAgentModel" placeholder="e.g., claude-haiku-4-5 or gemini-2.5-flash" />
+            </div>
+            <div class="sp-field">
+                <label>Daily AI Limit (USD)</label>
+                <input type="number" step="0.10" min="0" @bind="_settings.DailyAiBudgetUsd" />
+            </div>
+            <div class="sp-field">
+                <label>Monthly AI Limit (USD)</label>
+                <input type="number" step="1.00" min="0" @bind="_settings.MonthlyAiBudgetUsd" />
+            </div>
+            <div class="sp-field">
+                <label>Max Tool Calls per Run (1–30)</label>
+                <input type="number" min="1" max="30" @bind="_settings.MaxToolCallsPerRun" />
+            </div>
+            <div class="sp-field">
+                <label>Daily Digest Channel (Phase 5)</label>
+                <select @bind="_settings.DigestChannel">
+                    @foreach (var dc in Enum.GetValues<DigestChannel>())
+                    {
+                        <option value="@dc">@dc</option>
+                    }
+                </select>
+            </div>
+            <div class="sp-field">
+                <label>Daily Digest Time (IST)</label>
+                <input @bind="_settings.DailyDigestTimeLocal" placeholder="21:00" />
+            </div>
+        </div>
+        <button class="sp-btn" style="margin-top:8px;" @onclick="SaveAsync" disabled="@_busy">Save Settings</button>
+    </div>
+
+    <div class="sp-card">
+        <h2 style="margin:0 0 10px; font-size:16px;">Provider Key Status (Read-Only)</h2>
+        <table class="sp-table">
+            <thead>
+                <tr><th>Provider</th><th>Status</th><th>Default Model</th><th>User Secret Key</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var p in _providers)
+                {
+                    var keyName = p.ProviderName switch
+                    {
+                        "Claude" => "AiProviders:Anthropic:ApiKey",
+                        "Gemini" => "AiProviders:Gemini:ApiKey",
+                        _ => "(none required)"
+                    };
+                    <tr>
+                        <td><strong>@p.ProviderName</strong></td>
+                        <td><span class="sp-badge">@(p.IsConfigured ? "Configured" : "Not configured")</span></td>
+                        <td><code>@p.DefaultModel</code></td>
+                        <td><code>@keyName</code></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+        <p style="color:var(--sp-muted); font-size:12px; margin:12px 0 0;">
+            Configure keys safely via: <code>dotnet user-secrets set "AiProviders:Anthropic:ApiKey" "sk-..." --project src/StoryPoster.Web</code>
+        </p>
+    </div>
+}
+
+@code {
+    private AutomationSettings? _settings;
+    private IReadOnlyList<(string ProviderName, bool IsConfigured, string DefaultModel)> _providers = [];
+    private bool _busy;
+    private string? _savedMsg;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _settings = await AgentRepo.GetSettingsAsync();
+        _providers = ClientResolver.ListProviders();
+    }
+
+    private async Task SaveAsync()
+    {
+        if (_settings is null) return;
+        _busy = true;
+        _savedMsg = null;
+        try
+        {
+            _settings.MaxToolCallsPerRun = Math.Clamp(_settings.MaxToolCallsPerRun, 1, 30);
+            _settings.UpdatedAtUtc = DateTimeOffset.UtcNow;
+            await AgentRepo.SaveSettingsAsync(_settings);
+            _savedMsg = "Settings and spending limits saved.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

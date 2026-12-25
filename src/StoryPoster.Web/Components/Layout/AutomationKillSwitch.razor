@@ -1,0 +1,42 @@
+@using Microsoft.Extensions.DependencyInjection
+@using StoryPoster.Agent
+@inject IServiceScopeFactory ScopeFactory
+@inject AuthenticationStateProvider AuthState
+
+<button type="button"
+        class="sp-btn @(_isPaused ? "sp-btn-ok" : "sp-btn-danger")"
+        @onclick="ToggleAsync"
+        disabled="@_busy">
+    @(_isPaused ? "▶ Resume Automation" : "⏸ Pause All Automation")
+</button>
+
+@code {
+    private bool _isPaused;
+    private bool _busy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var scope = ScopeFactory.CreateAsyncScope();
+        var killSwitch = scope.ServiceProvider.GetRequiredService<IKillSwitchGuard>();
+        _isPaused = await killSwitch.IsPausedAsync();
+    }
+
+    private async Task ToggleAsync()
+    {
+        _busy = true;
+        try
+        {
+            var state = await AuthState.GetAuthenticationStateAsync();
+            var userId = state.User.Identity?.Name ?? "owner";
+
+            await using var scope = ScopeFactory.CreateAsyncScope();
+            var killSwitch = scope.ServiceProvider.GetRequiredService<IKillSwitchGuard>();
+            await killSwitch.SetPausedAsync(!_isPaused, userId);
+            _isPaused = !_isPaused;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

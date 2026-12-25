@@ -1,0 +1,181 @@
+@page "/series"
+@rendermode InteractiveServer
+@attribute [Authorize]
+@inject SeriesPlanningService PlanningService
+@inject IAgentRepository AgentRepo
+@inject NavigationManager Navigation
+
+<PageTitle>Series Planner — StoryPoster</PageTitle>
+
+<h1>Series Planner</h1>
+<p class="sp-subtitle">Plan a multi-part batch (EN/HI) scheduled in Asia/Kolkata (default 10:00 &amp; 20:00 IST) and generate 45–60s draft scripts.</p>
+
+@if (!string.IsNullOrEmpty(_error))
+{
+    <div class="sp-alert">@_error</div>
+}
+@if (!string.IsNullOrEmpty(_success))
+{
+    <div class="sp-alert-ok">@_success</div>
+}
+
+<div class="sp-card" style="margin-bottom:24px;">
+    <h2 style="margin:0 0 14px; font-size:17px;">Create New Series Batch</h2>
+    <div class="sp-form-grid">
+        <div class="sp-field" style="grid-column: span 2;">
+            <label>Topic</label>
+            <input @bind="_topic" placeholder="e.g., Vidura's Counsel to Dhritarashtra" />
+        </div>
+        <div class="sp-field">
+            <label>Content Type</label>
+            <select @bind="_contentType">
+                @foreach (var ct in Enum.GetValues<ContentType>())
+                {
+                    <option value="@ct">@ct</option>
+                }
+            </select>
+        </div>
+        <div class="sp-field">
+            <label>Language</label>
+            <select @bind="_languageCode">
+                <option value="en-IN">English (India)</option>
+                <option value="hi-IN">Hindi (हिंदी)</option>
+            </select>
+        </div>
+        <div class="sp-field">
+            <label>Parts (1–20)</label>
+            <input type="number" min="1" max="20" @bind="_partCount" />
+        </div>
+        <div class="sp-field">
+            <label>Start Date (IST)</label>
+            <input type="date" @bind="_startDate" />
+        </div>
+        <div class="sp-field">
+            <label>Posting Times (comma-separated, HH:mm IST)</label>
+            <input @bind="_postingTimesText" placeholder="10:00,20:00" />
+        </div>
+        <div class="sp-field" style="grid-column: span 2;">
+            <label>Source Hint (required note for Mythology)</label>
+            <input @bind="_sourceHint" placeholder="e.g., BORI Critical Edition, Udyoga Parva" />
+        </div>
+    </div>
+
+    <div style="display:flex; align-items:center; gap:14px; margin-top:8px;">
+        <label style="display:flex; align-items:center; gap:6px; color:var(--sp-muted); font-size:13px;">
+            <input type="checkbox" @bind="_generateScripts" />
+            Generate scripts immediately for all parts
+        </label>
+        <button class="sp-btn" @onclick="CreateAsync" disabled="@_busy">
+            @(_busy ? "Planning…" : "Plan Series & Draft Scripts")
+        </button>
+    </div>
+</div>
+
+<div class="sp-card">
+    <h2 style="margin:0 0 12px; font-size:17px;">Your Series</h2>
+    @if (_seriesList.Count == 0)
+    {
+        <p style="color:var(--sp-muted); margin:0;">No series yet. Create your first Mahabharata batch above or run the AI Manager.</p>
+    }
+    else
+    {
+        <table class="sp-table">
+            <thead>
+                <tr>
+                    <th>Title</th>
+                    <th>Type</th>
+                    <th>Language</th>
+                    <th>Parts</th>
+                    <th>Start (IST)</th>
+                    <th>Status</th>
+                    <th></th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var s in _seriesList)
+                {
+                    <tr>
+                        <td><strong>@s.Title</strong></td>
+                        <td>@s.ContentType</td>
+                        <td>@s.LanguageCode</td>
+                        <td>@s.Episodes.Count / @s.PartCount</td>
+                        <td>@s.StartDateLocal.ToString("yyyy-MM-dd")</td>
+                        <td><span class="sp-badge">@s.Status</span></td>
+                        <td><a href="/series/@s.Id">Open scripts →</a></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+@code {
+    private string _topic = string.Empty;
+    private ContentType _contentType = ContentType.Mythology;
+    private string _languageCode = "en-IN";
+    private int _partCount = 3;
+    private DateOnly _startDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(1));
+    private string _postingTimesText = "10:00,20:00";
+    private string _sourceHint = string.Empty;
+    private bool _generateScripts = true;
+
+    private bool _busy;
+    private string? _error;
+    private string? _success;
+    private IReadOnlyList<Series> _seriesList = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        _seriesList = await AgentRepo.GetAllSeriesAsync();
+    }
+
+    private async Task CreateAsync()
+    {
+        _error = null;
+        _success = null;
+        _busy = true;
+
+        try
+        {
+            var times = new List<TimeOnly>();
+            foreach (var raw in _postingTimesText.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (TimeOnly.TryParse(raw, out var t))
+                    times.Add(t);
+            }
+
+            if (times.Count == 0)
+            {
+                _error = "Enter at least one valid time in HH:mm format (e.g., 10:00,20:00).";
+                return;
+            }
+
+            var result = await PlanningService.CreateAndPlanSeriesAsync(
+                new CreateSeriesCommand(
+                    _topic,
+                    _topic,
+                    _contentType,
+                    _languageCode,
+                    _partCount,
+                    _startDate,
+                    times,
+                    SourceHint: string.IsNullOrWhiteSpace(_sourceHint) ? null : _sourceHint,
+                    GenerateScriptsImmediately: _generateScripts));
+
+            if (!result.Succeeded || result.Series is null)
+            {
+                _error = result.ErrorMessage ?? "Could not create series.";
+                return;
+            }
+
+            _success = $"Created '{result.Series.Title}' with {result.Series.Episodes.Count} scheduled parts.";
+            _topic = string.Empty;
+            _seriesList = await AgentRepo.GetAllSeriesAsync();
+            Navigation.NavigateTo($"/series/{result.Series.Id}");
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

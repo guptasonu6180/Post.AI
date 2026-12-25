@@ -1,0 +1,42 @@
+﻿@inherits LayoutComponentBase
+
+<div class="sp-shell">
+    <aside class="sp-sidebar">
+        <div class="sp-brand">
+            <span class="sp-brand-mark">SP</span>
+            <div>
+                <div class="sp-brand-name">StoryPoster</div>
+                <div class="sp-brand-sub">Asia/Kolkata · Studio</div>
+            </div>
+        </div>
+        <NavMenu />
+    </aside>
+
+    <div class="sp-content">
+        <header class="sp-topbar">
+            <div class="sp-topbar-title">Batch Creation &amp; Approval Studio</div>
+            <AuthorizeView>
+                <Authorized>
+                    <div class="sp-topbar-user">
+                        <AutomationKillSwitch @rendermode="InteractiveServer" />
+                        <span class="sp-user-chip">@context.User.Identity?.Name</span>
+                        <form method="post" action="/auth/logout">
+                            <AntiforgeryToken />
+                            <button type="submit" class="sp-btn sp-btn-ghost">Sign out</button>
+                        </form>
+                    </div>
+                </Authorized>
+            </AuthorizeView>
+        </header>
+
+        <main class="sp-main">
+            @Body
+        </main>
+    </div>
+</div>
+
+<div id="blazor-error-ui" data-nosnippet>
+    An unhandled error has occurred.
+    <a href="." class="reload">Reload</a>
+    <span class="dismiss">🗙</span>
+</div>

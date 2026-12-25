@@ -1,0 +1,71 @@
+@page "/setup"
+@layout AuthLayout
+@attribute [AllowAnonymous]
+@using Microsoft.AspNetCore.Identity
+@using Microsoft.EntityFrameworkCore
+@using StoryPoster.Infrastructure.Persistence
+@inject UserManager<ApplicationUser> UserManager
+@inject NavigationManager Navigation
+
+<PageTitle>Initial Setup — StoryPoster</PageTitle>
+
+<div class="sp-auth-card">
+    <div class="sp-brand" style="padding:0; margin-bottom:20px;">
+        <span class="sp-brand-mark">SP</span>
+        <div>
+            <div class="sp-brand-name">StoryPoster</div>
+            <div class="sp-brand-sub">One-Time Owner Setup</div>
+        </div>
+    </div>
+
+    <p style="color:var(--sp-muted); margin:0 0 16px; font-size:13px;">
+        Create your single owner account. Once created, public sign-up is permanently disabled.
+    </p>
+
+    @if (!string.IsNullOrEmpty(ErrorMessage))
+    {
+        <div class="sp-alert">@ErrorMessage</div>
+    }
+
+    <form method="post" action="/auth/setup">
+        <AntiforgeryToken />
+        <div class="sp-field">
+            <label for="displayName">Display Name</label>
+            <input id="displayName" name="displayName" type="text" placeholder="Your name" required />
+        </div>
+        <div class="sp-field">
+            <label for="email">Email</label>
+            <input id="email" name="email" type="email" autocomplete="username" required />
+        </div>
+        <div class="sp-field">
+            <label for="password">Password (10+ chars, upper, lower, digit, symbol)</label>
+            <input id="password" name="password" type="password" autocomplete="new-password" required />
+        </div>
+        <div class="sp-field">
+            <label for="confirmPassword">Confirm Password</label>
+            <input id="confirmPassword" name="confirmPassword" type="password" autocomplete="new-password" required />
+        </div>
+        <button type="submit" class="sp-btn" style="width:100%; padding:10px;">Create Owner Account</button>
+    </form>
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "error")]
+    public string? ErrorCode { get; set; }
+
+    private string? ErrorMessage => ErrorCode switch
+    {
+        "missing_fields" => "Email and password are required.",
+        "password_mismatch" => "Passwords do not match.",
+        null or "" => null,
+        _ => ErrorCode
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (await UserManager.Users.AnyAsync())
+        {
+            Navigation.NavigateTo("/login?error=setup_closed", forceLoad: true);
+        }
+    }
+}

@@ -1,0 +1,12 @@
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.db
+*.mdf
+*.ldf
+App_Data/
+appsettings.Local.json
+secrets.json
+.env

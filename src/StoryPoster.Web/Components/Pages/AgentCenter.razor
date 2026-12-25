@@ -1,0 +1,150 @@
+@page "/agent"
+@rendermode InteractiveServer
+@attribute [Authorize]
+@inject AiManagerOrchestrator Orchestrator
+@inject IAiBudgetGuard BudgetGuard
+@inject IAgentRepository AgentRepo
+@inject IAgentChatClientResolver ClientResolver
+
+<PageTitle>AI Manager — StoryPoster</PageTitle>
+
+<h1>AI Manager</h1>
+<p class="sp-subtitle">Tool-calling agent locked to 8 allow-listed tools. It cannot approve, delete posts, change account access, or exceed your spending caps.</p>
+
+@if (_budget is not null)
+{
+    <div class="sp-grid">
+        <div class="sp-card">
+            <div class="sp-stat-label">Active Provider</div>
+            <div class="sp-stat-value" style="font-size:20px;">@_settings?.ActiveAgentProvider</div>
+            <div style="font-size:12px; color:var(--sp-muted);">@_settings?.ActiveAgentModel</div>
+        </div>
+        <div class="sp-card">
+            <div class="sp-stat-label">Today's AI Spend (IST)</div>
+            <div class="sp-stat-value @(_budget.RemainingDailyUsd <= 0.1m ? "danger" : "ok")" style="font-size:22px;">
+                $@_budget.TodaySpendUsd.ToString("F4") / $@_budget.DailyLimitUsd.ToString("F2")
+            </div>
+        </div>
+        <div class="sp-card">
+            <div class="sp-stat-label">Monthly AI Spend (IST)</div>
+            <div class="sp-stat-value @(_budget.RemainingMonthlyUsd <= 1m ? "warn" : "ok")" style="font-size:22px;">
+                $@_budget.MonthSpendUsd.ToString("F4") / $@_budget.MonthlyLimitUsd.ToString("F2")
+            </div>
+        </div>
+        <div class="sp-card">
+            <div class="sp-stat-label">Automation Status</div>
+            <div class="sp-stat-value @(_settings?.IsAutomationPaused == true ? "danger" : "ok")" style="font-size:20px;">
+                @(_settings?.IsAutomationPaused == true ? "PAUSED" : "ACTIVE")
+            </div>
+        </div>
+    </div>
+}
+
+<div class="sp-card" style="margin-bottom:20px;">
+    <h2 style="margin:0 0 12px; font-size:17px;">Run AI Manager</h2>
+    <div class="sp-field">
+        <label>Instruction</label>
+        <textarea rows="2" @bind="_goalPrompt" placeholder="e.g., Plan a 3-part Mahabharata series on Yudhishthira's silence"></textarea>
+    </div>
+    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+        <button class="sp-btn" @onclick="RunAsync" disabled="@_busy">@(_busy ? "Running…" : "Run Agent")</button>
+        <button class="sp-btn sp-btn-ghost" @onclick='() => _goalPrompt = "Check publishing status"'>Check status</button>
+        <button class="sp-btn sp-btn-ghost" @onclick='() => _goalPrompt = "Check review queue summary"'>Review queue</button>
+        <button class="sp-btn sp-btn-ghost" @onclick='() => _goalPrompt = "Retry safe failures"'>Retry failures</button>
+        <button class="sp-btn sp-btn-ghost" @onclick='() => _goalPrompt = "Schedule already-approved episodes"'>Schedule approved</button>
+        <button class="sp-btn sp-btn-ghost" @onclick='() => _goalPrompt = "Read recent analytics report"'>Read analytics</button>
+    </div>
+</div>
+
+@if (_selectedActions.Count > 0)
+{
+    <div class="sp-card" style="margin-bottom:20px;">
+        <h2 style="margin:0 0 10px; font-size:16px;">Tool Action Audit Log</h2>
+        <table class="sp-table">
+            <thead>
+                <tr><th>Tool</th><th>Outcome</th><th>Arguments</th><th>Result / Block Reason</th><th>ms</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var a in _selectedActions)
+                {
+                    <tr>
+                        <td><code>@a.ToolName</code></td>
+                        <td><span class="sp-badge">@a.Outcome</span></td>
+                        <td><div class="sp-code">@a.ArgumentsJson</div></td>
+                        <td><div class="sp-code">@(a.BlockedReason ?? a.ResultSummaryJson)</div></td>
+                        <td>@a.DurationMs</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+}
+
+<div class="sp-card">
+    <h2 style="margin:0 0 12px; font-size:17px;">Recent Agent Runs</h2>
+    @if (_runs.Count == 0)
+    {
+        <p style="color:var(--sp-muted); margin:0;">No runs yet.</p>
+    }
+    else
+    {
+        <table class="sp-table">
+            <thead>
+                <tr><th>Started (UTC)</th><th>Provider</th><th>Goal</th><th>Tools</th><th>Cost</th><th>Status</th><th></th></tr>
+            </thead>
+            <tbody>
+                @foreach (var r in _runs)
+                {
+                    <tr>
+                        <td>@r.StartedAtUtc.ToString("yyyy-MM-dd HH:mm:ss")</td>
+                        <td>@r.ProviderName</td>
+                        <td>@r.GoalPrompt<br /><span style="font-size:12px; color:var(--sp-muted);">@(r.ErrorMessage ?? r.Summary)</span></td>
+                        <td>@r.ToolCallCount</td>
+                        <td>$@r.TotalCostUsd.ToString("F5")</td>
+                        <td><span class="sp-badge">@r.Status</span></td>
+                        <td><button class="sp-btn sp-btn-ghost" @onclick="() => LoadActionsAsync(r.Id)">Audit</button></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+@code {
+    private string _goalPrompt = "Check review queue summary";
+    private bool _busy;
+    private AutomationSettings? _settings;
+    private AiBudgetStatus? _budget;
+    private IReadOnlyList<AgentRun> _runs = [];
+    private IReadOnlyList<AgentActionLog> _selectedActions = [];
+
+    protected override async Task OnInitializedAsync() => await RefreshAsync();
+
+    private async Task RefreshAsync()
+    {
+        _settings = await AgentRepo.GetSettingsAsync();
+        _budget = await BudgetGuard.GetStatusAsync();
+        _runs = await AgentRepo.GetRecentRunsAsync(20);
+    }
+
+    private async Task RunAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_goalPrompt)) return;
+        _busy = true;
+        try
+        {
+            var run = await Orchestrator.RunAsync(_goalPrompt, AgentRunTrigger.Manual);
+            await RefreshAsync();
+            _selectedActions = await AgentRepo.GetActionsForRunAsync(run.Id);
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task LoadActionsAsync(Guid runId)
+    {
+        _selectedActions = await AgentRepo.GetActionsForRunAsync(runId);
+    }
+}

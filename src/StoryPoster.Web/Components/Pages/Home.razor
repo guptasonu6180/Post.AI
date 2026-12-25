@@ -1,0 +1,74 @@
+﻿@page "/"
+@attribute [Authorize]
+@inject IDashboardQueries DashboardQueries
+
+<PageTitle>Dashboard — StoryPoster</PageTitle>
+
+<h1>Dashboard</h1>
+<p class="sp-subtitle">Phase 1 foundation is active. Nothing is ever published without your explicit approval.</p>
+
+@if (_summary is null)
+{
+    <div class="sp-card">Loading summary…</div>
+}
+else
+{
+    <div class="sp-grid">
+        <div class="sp-card">
+            <div class="sp-stat-label">Series</div>
+            <div class="sp-stat-value">@_summary.TotalSeries</div>
+        </div>
+        <div class="sp-card">
+            <div class="sp-stat-label">Total Episodes</div>
+            <div class="sp-stat-value">@_summary.TotalEpisodes</div>
+        </div>
+        <div class="sp-card">
+            <div class="sp-stat-label">Ready for Review</div>
+            <div class="sp-stat-value warn">@_summary.ReadyForReviewCount</div>
+        </div>
+        <div class="sp-card">
+            <div class="sp-stat-label">Approved</div>
+            <div class="sp-stat-value ok">@_summary.ApprovedCount</div>
+        </div>
+        <div class="sp-card">
+            <div class="sp-stat-label">Scheduled</div>
+            <div class="sp-stat-value">@_summary.ScheduledCount</div>
+        </div>
+        <div class="sp-card">
+            <div class="sp-stat-label">Published Targets</div>
+            <div class="sp-stat-value ok">@_summary.PublishedTargetsCount</div>
+        </div>
+        <div class="sp-card">
+            <div class="sp-stat-label">Failed / Needs Check</div>
+            <div class="sp-stat-value danger">@_summary.FailedTargetsCount</div>
+        </div>
+        <div class="sp-card">
+            <div class="sp-stat-label">Connected Accounts</div>
+            <div class="sp-stat-value">@_summary.ConnectedAccountsCount</div>
+        </div>
+    </div>
+}
+
+<div class="sp-card">
+    <span class="sp-badge">Phase 1 Complete</span>
+    <h2 style="margin:12px 0 8px; font-size:17px;">Build Roadmap</h2>
+    <ul class="sp-phase-list">
+        <li><strong>Phase 1 — Foundation &amp; DB:</strong> .NET 10 LTS, EF Core + SQL Server, single-owner auth, encrypted token store, Hangfire dashboard.</li>
+        <li><strong>Phase 2 — Series Planner &amp; Scripts:</strong> Batch wizard (EN/HI, 10:00 &amp; 20:00 IST), mythology source notes, script editor.</li>
+        <li><strong>Phase 3 — Voice, Images &amp; Assets:</strong> Pluggable TTS &amp; image providers with versioning and cost logging.</li>
+        <li><strong>Phase 4 — FFmpeg Video Engine:</strong> 1080×1920 MP4, Ken Burns motion, Hindi/English ASS captions, licensed music ducking.</li>
+        <li><strong>Phase 5 — Review Studio &amp; Calendar:</strong> Preview, edit, regenerate, approve with content-hash locking, IST schedule calendar.</li>
+        <li><strong>Phase 6 — YouTube Shorts Plugin:</strong> OAuth + resumable upload + synthetic media disclosure flag.</li>
+        <li><strong>Phase 7 — Instagram &amp; Facebook Reels Plugins:</strong> Meta OAuth + Cloudflare R2 signed URLs + <code>is_ai_generated</code> flag.</li>
+        <li><strong>Phase 8 — Cricket &amp; India News Mode:</strong> Verified source citations mandatory before approval.</li>
+    </ul>
+</div>
+
+@code {
+    private DashboardSummary? _summary;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _summary = await DashboardQueries.GetSummaryAsync();
+    }
+}
