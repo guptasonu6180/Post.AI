@@ -64,6 +64,8 @@ public class StoryPosterDbContext(DbContextOptions<StoryPosterDbContext> options
             e.Property(x => x.MonthlyAiBudgetUsd).HasPrecision(10, 4);
             e.Property(x => x.ActiveAgentProvider).HasMaxLength(50).IsRequired();
             e.Property(x => x.ActiveAgentModel).HasMaxLength(120).IsRequired();
+            e.Property(x => x.ActiveScriptProvider).HasMaxLength(50).IsRequired().HasDefaultValue("Mock");
+            e.Property(x => x.ActiveScriptModel).HasMaxLength(120).IsRequired().HasDefaultValue("mock-script-v1");
             e.Property(x => x.ActiveVoiceProvider).HasMaxLength(50).IsRequired().HasDefaultValue("Mock");
             e.Property(x => x.ActiveImageProvider).HasMaxLength(50).IsRequired().HasDefaultValue("Mock");
             e.Property(x => x.DefaultEnglishVoiceId).HasMaxLength(120).IsRequired().HasDefaultValue("en-IN-PrabhatNeural");
@@ -192,6 +194,7 @@ public class StoryPosterDbContext(DbContextOptions<StoryPosterDbContext> options
         builder.Entity<EpisodeScene>(e =>
         {
             e.HasKey(x => x.Id);
+            e.Property(x => x.Id).ValueGeneratedNever();
             e.Property(x => x.ImagePrompt).HasMaxLength(2000).IsRequired();
 
             e.HasOne(x => x.Episode)
@@ -210,6 +213,7 @@ public class StoryPosterDbContext(DbContextOptions<StoryPosterDbContext> options
         builder.Entity<EpisodeAsset>(e =>
         {
             e.HasKey(x => x.Id);
+            e.Property(x => x.Id).ValueGeneratedNever();
             e.Property(x => x.ProviderName).HasMaxLength(100).IsRequired();
             e.Property(x => x.ModelName).HasMaxLength(150);
             e.Property(x => x.StorageKey).HasMaxLength(500).IsRequired();
@@ -227,6 +231,7 @@ public class StoryPosterDbContext(DbContextOptions<StoryPosterDbContext> options
         builder.Entity<EpisodeSource>(e =>
         {
             e.HasKey(x => x.Id);
+            e.Property(x => x.Id).ValueGeneratedNever();
             e.Property(x => x.Title).HasMaxLength(300).IsRequired();
             e.Property(x => x.Url).HasMaxLength(1000).IsRequired();
             e.Property(x => x.Publisher).HasMaxLength(200);
@@ -241,6 +246,7 @@ public class StoryPosterDbContext(DbContextOptions<StoryPosterDbContext> options
         builder.Entity<EpisodeApproval>(e =>
         {
             e.HasKey(x => x.Id);
+            e.Property(x => x.Id).ValueGeneratedNever();
             e.Property(x => x.ContentHash).HasMaxLength(64).IsRequired();
             e.Property(x => x.ReviewerUserId).HasMaxLength(450).IsRequired();
             e.Property(x => x.Notes).HasMaxLength(1000);
@@ -310,6 +316,7 @@ public class StoryPosterDbContext(DbContextOptions<StoryPosterDbContext> options
         builder.Entity<PublishAttempt>(e =>
         {
             e.HasKey(x => x.Id);
+            e.Property(x => x.Id).ValueGeneratedNever();
             e.Property(x => x.Outcome).HasMaxLength(100).IsRequired();
             e.Property(x => x.ResponseSummary).HasMaxLength(2000);
             e.Property(x => x.ErrorDetail).HasMaxLength(4000);
@@ -323,6 +330,7 @@ public class StoryPosterDbContext(DbContextOptions<StoryPosterDbContext> options
         builder.Entity<GenerationJobLog>(e =>
         {
             e.HasKey(x => x.Id);
+            e.Property(x => x.Id).ValueGeneratedNever();
             e.Property(x => x.ProviderName).HasMaxLength(100).IsRequired();
             e.Property(x => x.EstimatedCostUsd).HasPrecision(10, 5);
             e.Property(x => x.HangfireJobId).HasMaxLength(100);

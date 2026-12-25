@@ -179,13 +179,20 @@ public class AiManagerGuardrailTests
         Assert.Equal(PublishStatus.NeedsManualCheck, ambiguous.Status);
     }
 
+    private sealed class MockScriptResolver : IScriptGeneratorResolver
+    {
+        private readonly IScriptGenerator _mock = new MockScriptGenerator();
+        public IScriptGenerator Resolve(string providerName) => _mock;
+        public IReadOnlyList<(string, bool, string, string)> ListProviders() => [("Mock", true, "mock-script-v2", "")];
+    }
+
     [Fact]
     public async Task SeriesPlanningService_CreatesHindiMythologySeriesWithSourceAndIstSlots()
     {
         var repo = new InMemoryAgentRepo();
         var clock = new FakeClock(new DateTimeOffset(2026, 12, 24, 12, 0, 0, TimeSpan.Zero));
         var service = new SeriesPlanningService(
-            repo, new MockScriptGenerator(), new KillSwitchGuard(repo, clock),
+            repo, new MockScriptResolver(), new KillSwitchGuard(repo, clock),
             new AiBudgetGuard(repo, clock), clock);
 
         var result = await service.CreateAndPlanSeriesAsync(new CreateSeriesCommand(

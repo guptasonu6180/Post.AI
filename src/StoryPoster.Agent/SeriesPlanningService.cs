@@ -27,13 +27,13 @@ public sealed record SeriesCreationResult(
 
 public sealed class SeriesPlanningService(
     IAgentRepository repository,
-    IScriptGenerator scriptGenerator,
+    IScriptGeneratorResolver scriptResolver,
     IKillSwitchGuard killSwitch,
     IAiBudgetGuard budgetGuard,
     IClock clock)
 {
     private const decimal EstimatedCostPerPlanUsd = 0.005m;
-    private const decimal EstimatedCostPerScriptUsd = 0.005m;
+    private const decimal EstimatedCostPerScriptUsd = 0.008m;
 
     public async Task<SeriesCreationResult> CreateAndPlanSeriesAsync(
         CreateSeriesCommand command,
@@ -52,10 +52,24 @@ public sealed class SeriesPlanningService(
         if (await killSwitch.IsPausedAsync(cancellationToken))
             return new(false, null, "Automation is currently paused. Resume automation to plan a series.");
 
-        var projected = EstimatedCostPerPlanUsd +
-            (command.GenerateScriptsImmediately ? command.PartCount * EstimatedCostPerScriptUsd : 0m);
+        var settings = await repository.GetSettingsAsync(cancellationToken);
+        IScriptGenerator scriptGenerator;
+        try
+        {
+            scriptGenerator = scriptResolver.Resolve(settings.ActiveScriptProvider);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return new(false, null, ex.Message);
+        }
 
-        // Mock provider is always free; still run budget check for live providers.
+        // Cricket & India News scripts can ONLY be drafted after source links are attached & verified!
+        var generateNow = command.GenerateScriptsImmediately &&
+                          command.ContentType is not (ContentType.Cricket or ContentType.IndiaNews);
+
+        var projected = EstimatedCostPerPlanUsd +
+            (generateNow ? command.PartCount * EstimatedCostPerScriptUsd : 0m);
+
         if (!string.Equals(scriptGenerator.ProviderName, "Mock", StringComparison.OrdinalIgnoreCase))
         {
             var budgetCheck = await budgetGuard.CanSpendAsync(projected, cancellationToken);
@@ -73,9 +87,32 @@ public sealed class SeriesPlanningService(
             command.PartCount,
             command.TimeZoneId);
 
-        var plannedParts = await scriptGenerator.PlanSeriesAsync(
-            new ScriptPlanRequest(command.Topic.Trim(), command.ContentType, language, command.PartCount, command.SourceHint),
-            cancellationToken);
+        IReadOnlyList<PlannedPart> plannedParts;
+        try
+        {
+            plannedParts = await scriptGenerator.PlanSeriesAsync(
+                new ScriptPlanRequest(command.Topic.Trim(), command.ContentType, language, command.PartCount, command.SourceHint),
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            return new(false, null, $"Series planning failed ({scriptGenerator.ProviderName}): {ex.Message}");
+        }
+
+        if (!string.Equals(scriptGenerator.ProviderName, "Mock", StringComparison.OrdinalIgnoreCase))
+        {
+            await budgetGuard.RecordSpendAsync(
+                AiSpendCategory.Script,
+                scriptGenerator.ProviderName,
+                settings.ActiveScriptModel,
+                250,
+                400,
+                EstimatedCostPerPlanUsd,
+                command.ChannelId,
+                null,
+                agentRunId,
+                cancellationToken);
+        }
 
         var now = clock.UtcNow;
         var series = new Series
@@ -92,7 +129,7 @@ public sealed class SeriesPlanningService(
                 command.PostingTimesLocal.Distinct().OrderBy(t => t).Select(t => t.ToString("HH:mm")).ToArray()),
             TimeZoneId = command.TimeZoneId,
             IsAiGenerated = true,
-            Status = command.GenerateScriptsImmediately ? SeriesStatus.InProduction : SeriesStatus.Planning,
+            Status = generateNow ? SeriesStatus.InProduction : SeriesStatus.Planning,
             CreatedAtUtc = now,
             UpdatedAtUtc = now
         };
@@ -128,16 +165,16 @@ public sealed class SeriesPlanningService(
         await repository.AddSeriesAsync(series, cancellationToken);
         await repository.SaveChangesAsync(cancellationToken);
 
-        if (command.GenerateScriptsImmediately)
+        if (generateNow)
         {
             foreach (var episode in series.Episodes.OrderBy(e => e.PartNumber))
             {
-                var draft = await GenerateScriptForEpisodeInternalAsync(series, episode, agentRunId, cancellationToken);
+                var draft = await GenerateScriptForEpisodeInternalAsync(series, episode, scriptGenerator, agentRunId, cancellationToken);
                 if (!draft.Succeeded)
                 {
                     series.Status = SeriesStatus.Planning;
                     await repository.SaveChangesAsync(cancellationToken);
-                    break;
+                    return new(true, series, $"Series created, but script drafting stopped: {draft.ErrorMessage}");
                 }
             }
 
@@ -162,12 +199,23 @@ public sealed class SeriesPlanningService(
         if (await killSwitch.IsPausedAsync(cancellationToken))
             return (false, "Automation is paused. Resume automation to regenerate scripts.");
 
+        var settings = await repository.GetSettingsAsync(cancellationToken);
+        IScriptGenerator scriptGenerator;
+        try
+        {
+            scriptGenerator = scriptResolver.Resolve(settings.ActiveScriptProvider);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return (false, ex.Message);
+        }
+
         var series = await repository.GetSeriesWithDetailsAsync(seriesId, cancellationToken);
         var episode = series?.Episodes.FirstOrDefault(e => e.Id == episodeId);
         if (series is null || episode is null)
             return (false, "Series or episode not found.");
 
-        var res = await GenerateScriptForEpisodeInternalAsync(series, episode, agentRunId, cancellationToken);
+        var res = await GenerateScriptForEpisodeInternalAsync(series, episode, scriptGenerator, agentRunId, cancellationToken);
         if (!res.Succeeded)
             return res;
 
@@ -180,9 +228,21 @@ public sealed class SeriesPlanningService(
     private async Task<(bool Succeeded, string? ErrorMessage)> GenerateScriptForEpisodeInternalAsync(
         Series series,
         Episode episode,
+        IScriptGenerator scriptGenerator,
         Guid? agentRunId,
         CancellationToken cancellationToken)
     {
+        var verifiedUrls = episode.Sources
+            .Where(s => s.VerifiedByUser)
+            .Select(s => $"{s.Title} ({s.Publisher ?? "source"}): {s.Url}")
+            .ToList();
+
+        if (series.ContentType is ContentType.Cricket or ContentType.IndiaNews && verifiedUrls.Count == 0)
+        {
+            return (false,
+                $"{series.ContentType} scripts require at least one verified source link. Fetch sources (RSS), verify the links, save, and then regenerate.");
+        }
+
         if (!string.Equals(scriptGenerator.ProviderName, "Mock", StringComparison.OrdinalIgnoreCase))
         {
             var budgetCheck = await budgetGuard.CanSpendAsync(EstimatedCostPerScriptUsd, cancellationToken);
@@ -191,21 +251,26 @@ public sealed class SeriesPlanningService(
         }
 
         var sw = Stopwatch.StartNew();
-        var verifiedUrls = episode.Sources.Where(s => s.VerifiedByUser).Select(s => $"{s.Title}: {s.Url}").ToList();
-
-        var generated = await scriptGenerator.GenerateScriptAsync(
-            new ScriptDraftRequest(
-                series.Topic,
-                series.ContentType,
-                series.Language,
-                episode.PartNumber,
-                series.PartCount,
-                episode.CaptionTitle,
-                episode.CaptionDescription,
-                episode.DurationTargetSec,
-                verifiedUrls),
-            cancellationToken);
-
+        GeneratedScriptResult generated;
+        try
+        {
+            generated = await scriptGenerator.GenerateScriptAsync(
+                new ScriptDraftRequest(
+                    series.Topic,
+                    series.ContentType,
+                    series.Language,
+                    episode.PartNumber,
+                    series.PartCount,
+                    episode.CaptionTitle,
+                    episode.CaptionDescription,
+                    episode.DurationTargetSec,
+                    verifiedUrls),
+                cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            return (false, $"Script generation failed ({scriptGenerator.ProviderName}): {ex.Message}");
+        }
         sw.Stop();
 
         episode.HookText = generated.HookText;

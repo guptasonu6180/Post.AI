@@ -3,6 +3,7 @@
 @attribute [Authorize]
 @inject IAgentRepository AgentRepo
 @inject IAgentChatClientResolver ClientResolver
+@inject IScriptGeneratorResolver ScriptResolver
 @inject IVoiceGeneratorResolver VoiceResolver
 @inject IImageGeneratorResolver ImageResolver
 
@@ -33,6 +34,19 @@
             <div class="sp-field">
                 <label>AI Manager Model</label>
                 <input @bind="_settings.ActiveAgentModel" placeholder="e.g., claude-haiku-4-5 or gemini-2.5-flash" />
+            </div>
+            <div class="sp-field">
+                <label>Script Generator Provider</label>
+                <select @bind="_settings.ActiveScriptProvider">
+                    @foreach (var p in _scriptProviders)
+                    {
+                        <option value="@p.ProviderName">@p.ProviderName (@(p.IsConfigured ? "Ready" : "Needs API key"))</option>
+                    }
+                </select>
+            </div>
+            <div class="sp-field">
+                <label>Script Model</label>
+                <input @bind="_settings.ActiveScriptModel" placeholder="e.g., claude-haiku-4-5 or gemini-2.5-flash" />
             </div>
             <div class="sp-field">
                 <label>Voiceover Provider (TTS)</label>
@@ -106,6 +120,10 @@
                     };
                     <tr><td>Agent</td><td><strong>@p.ProviderName</strong></td><td><span class="sp-badge">@(p.IsConfigured ? "Configured" : "Not configured")</span></td><td><code>@keyName</code></td></tr>
                 }
+                @foreach (var p in _scriptProviders)
+                {
+                    <tr><td>Script</td><td><strong>@p.ProviderName</strong></td><td><span class="sp-badge">@(p.IsConfigured ? "Configured" : "Not configured")</span></td><td><code>@p.SetupHint</code></td></tr>
+                }
                 @foreach (var p in _voiceProviders)
                 {
                     <tr><td>Voice</td><td><strong>@p.ProviderName</strong></td><td><span class="sp-badge">@(p.IsConfigured ? "Configured" : "Not configured")</span></td><td><code>@p.SetupHint</code></td></tr>
@@ -122,6 +140,7 @@
 @code {
     private AutomationSettings? _settings;
     private IReadOnlyList<(string ProviderName, bool IsConfigured, string DefaultModel)> _chatProviders = [];
+    private IReadOnlyList<(string ProviderName, bool IsConfigured, string DefaultModel, string SetupHint)> _scriptProviders = [];
     private IReadOnlyList<(string ProviderName, bool IsConfigured, string SetupHint)> _voiceProviders = [];
     private IReadOnlyList<(string ProviderName, bool IsConfigured, string SetupHint)> _imageProviders = [];
     private bool _busy;
@@ -131,6 +150,7 @@
     {
         _settings = await AgentRepo.GetSettingsAsync();
         _chatProviders = ClientResolver.ListProviders();
+        _scriptProviders = ScriptResolver.ListProviders();
         _voiceProviders = VoiceResolver.ListProviders();
         _imageProviders = ImageResolver.ListProviders();
     }

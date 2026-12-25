@@ -423,6 +423,20 @@ namespace StoryPoster.Infrastructure.Persistence.Migrations
                         .HasColumnType("nvarchar(50)")
                         .HasDefaultValue("Mock");
 
+                    b.Property<string>("ActiveScriptModel")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)")
+                        .HasDefaultValue("mock-script-v1");
+
+                    b.Property<string>("ActiveScriptProvider")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)")
+                        .HasDefaultValue("Mock");
+
                     b.Property<string>("ActiveVoiceProvider")
                         .IsRequired()
                         .ValueGeneratedOnAdd()

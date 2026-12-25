@@ -29,6 +29,8 @@ public sealed class PublishWorkerJob(
         if (await killSwitch.IsPausedAsync(cancellationToken))
             return;
 
+        await RecoverStaleTargetsAsync(cancellationToken);
+
         var now = clock.UtcNow;
         List<Guid> dueIds;
         await using (var db = await dbFactory.CreateDbContextAsync(cancellationToken))
@@ -50,6 +52,48 @@ public sealed class PublishWorkerJob(
 
             await ProcessSingleTargetAsync(targetId, cancellationToken);
         }
+    }
+
+    public async Task<int> RecoverStaleTargetsAsync(CancellationToken cancellationToken = default)
+    {
+        var now = clock.UtcNow;
+        var cutoff = now - PublishRecoveryPolicy.DefaultStaleThreshold;
+        var recovered = 0;
+
+        await using var db = await dbFactory.CreateDbContextAsync(cancellationToken);
+        var staleTargets = await db.PublishTargets
+            .Include(t => t.Episode)
+            .Include(t => t.SocialAccount)
+            .Where(t =>
+                (t.Status == PublishStatus.Claimed || t.Status == PublishStatus.Uploading) &&
+                t.UpdatedAtUtc <= cutoff)
+            .ToListAsync(cancellationToken);
+
+        foreach (var target in staleTargets)
+        {
+            var action = PublishRecoveryPolicy.EvaluateStaleTarget(target, now);
+            if (action == StaleRecoveryAction.None)
+                continue;
+
+            PublishRecoveryPolicy.ApplyRecovery(target, action, now);
+            recovered++;
+
+            if (action == StaleRecoveryAction.MarkNeedsManualCheck)
+            {
+                await notifications.NotifyAsync(
+                    NotificationSeverity.Warning,
+                    $"Stale upload requires manual check ({target.SocialAccount.Platform})",
+                    $"'{target.Episode.CaptionTitle}' stayed in Uploading/Claimed too long. Verify on platform before retrying.",
+                    nameof(PublishTarget),
+                    target.Id,
+                    cancellationToken);
+            }
+        }
+
+        if (recovered > 0)
+            await db.SaveChangesAsync(cancellationToken);
+
+        return recovered;
     }
 
     private async Task ProcessSingleTargetAsync(Guid targetId, CancellationToken cancellationToken)
@@ -205,7 +249,21 @@ public sealed class PublishWorkerJob(
             target.ExternalContainerId,
             new SocialAccountCredentials(account.ExternalAccountId, accessToken, refreshToken, account.TokenExpiresAtUtc));
 
-        var result = await publisher.PublishAsync(request, cancellationToken);
+        PublishResult result;
+        try
+        {
+            result = await publisher.PublishAsync(request, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            logger.LogError(ex, "Unhandled exception while publishing target {TargetId} to {Platform}", target.Id, platformKey);
+            // Upload may have reached the remote platform before throwing — NEVER blindly re-upload!
+            result = new PublishResult(
+                PublishOutcome.NeedsManualCheck,
+                ExternalContainerId: target.ExternalContainerId,
+                ErrorCode: "publisher_exception",
+                ErrorMessage: $"Unexpected exception during upload: {ex.Message}. Check platform studio before retrying to avoid duplicate posts.");
+        }
 
         attempt.CompletedAtUtc = clock.UtcNow;
         attempt.HttpStatusCode = result.HttpStatusCode;

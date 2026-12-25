@@ -29,6 +29,7 @@ builder.Services.AddAiProviders();
 builder.Services.AddYouTubePublisher();
 builder.Services.AddMetaPublishers();
 builder.Services.AddScoped<PublishWorkerJob>();
+builder.Services.AddScoped<ActionLinkProcessor>();
 
 builder.Services.AddIdentityCore<ApplicationUser>(options =>
     {

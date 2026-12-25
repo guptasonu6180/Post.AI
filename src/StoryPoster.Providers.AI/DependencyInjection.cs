@@ -10,10 +10,45 @@ public sealed class AgentChatClientResolver(IEnumerable<IAgentChatClient> client
 
     public IAgentChatClient Resolve(string providerName) =>
         _clients.FirstOrDefault(c => string.Equals(c.ProviderName, providerName, StringComparison.OrdinalIgnoreCase))
-        ?? _clients.First(c => string.Equals(c.ProviderName, "Mock", StringComparison.OrdinalIgnoreCase));
+        ?? throw new InvalidOperationException($"Unknown AI Manager provider '{providerName}'. Valid options: {string.Join(", ", _clients.Select(c => c.ProviderName))}.");
 
     public IReadOnlyList<(string ProviderName, bool IsConfigured, string DefaultModel)> ListProviders() =>
         _clients.Select(c => (c.ProviderName, c.IsConfigured, c.DefaultModel)).ToList();
+}
+
+public sealed class ScriptGeneratorResolver(
+    MockScriptGenerator mock,
+    AnthropicClaudeChatClient claudeClient,
+    GoogleGeminiChatClient geminiClient) : IScriptGeneratorResolver
+{
+    public IScriptGenerator Resolve(string providerName)
+    {
+        if (string.Equals(providerName, "Mock", StringComparison.OrdinalIgnoreCase))
+            return mock;
+
+        if (string.Equals(providerName, "Claude", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!claudeClient.IsConfigured)
+                throw new InvalidOperationException("Claude is selected for script generation, but 'AiProviders:Anthropic:ApiKey' is not configured. Add it via User Secrets or select Mock in Settings.");
+            return new ClaudeScriptGenerator(claudeClient);
+        }
+
+        if (string.Equals(providerName, "Gemini", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!geminiClient.IsConfigured)
+                throw new InvalidOperationException("Gemini is selected for script generation, but 'AiProviders:Gemini:ApiKey' is not configured. Add it via User Secrets or select Mock in Settings.");
+            return new GeminiScriptGenerator(geminiClient);
+        }
+
+        throw new InvalidOperationException($"Unknown script provider '{providerName}'. Valid options: Mock, Claude, Gemini.");
+    }
+
+    public IReadOnlyList<(string ProviderName, bool IsConfigured, string DefaultModel, string SetupHint)> ListProviders() =>
+    [
+        ("Mock", true, "mock-script-v2", "Free built-in deterministic script generator (no key needed)"),
+        ("Claude", claudeClient.IsConfigured, claudeClient.DefaultModel, "AiProviders:Anthropic:ApiKey"),
+        ("Gemini", geminiClient.IsConfigured, geminiClient.DefaultModel, "AiProviders:Gemini:ApiKey")
+    ];
 }
 
 public sealed class VoiceGeneratorResolver(
@@ -28,7 +63,10 @@ public sealed class VoiceGeneratorResolver(
                 throw new InvalidOperationException("Azure Speech is selected in Settings, but 'AiProviders:AzureSpeech:Key' and 'AiProviders:AzureSpeech:Region' are not configured.");
             return azure;
         }
-        return mock;
+        if (string.Equals(providerName, "Mock", StringComparison.OrdinalIgnoreCase))
+            return mock;
+
+        throw new InvalidOperationException($"Unknown voice provider '{providerName}'. Valid options: Mock, AzureSpeech.");
     }
 
     public IReadOnlyList<(string ProviderName, bool IsConfigured, string SetupHint)> ListProviders() =>
@@ -50,7 +88,10 @@ public sealed class ImageGeneratorResolver(
                 throw new InvalidOperationException("OpenAI Images is selected in Settings, but 'AiProviders:OpenAI:ApiKey' is not configured.");
             return openAi;
         }
-        return mock;
+        if (string.Equals(providerName, "Mock", StringComparison.OrdinalIgnoreCase))
+            return mock;
+
+        throw new InvalidOperationException($"Unknown image provider '{providerName}'. Valid options: Mock, OpenAI.");
     }
 
     public IReadOnlyList<(string ProviderName, bool IsConfigured, string SetupHint)> ListProviders() =>
@@ -64,7 +105,9 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddAiProviders(this IServiceCollection services)
     {
-        services.AddSingleton<IScriptGenerator, MockScriptGenerator>();
+        services.AddSingleton<MockScriptGenerator>();
+        services.AddSingleton<IScriptGenerator>(sp => sp.GetRequiredService<MockScriptGenerator>());
+        services.AddTransient<IScriptGeneratorResolver, ScriptGeneratorResolver>();
 
         services.AddSingleton<IAgentChatClient, MockAgentChatClient>();
         services.AddHttpClient<AnthropicClaudeChatClient>();
