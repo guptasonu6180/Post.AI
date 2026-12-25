@@ -16,6 +16,50 @@ public sealed class AgentChatClientResolver(IEnumerable<IAgentChatClient> client
         _clients.Select(c => (c.ProviderName, c.IsConfigured, c.DefaultModel)).ToList();
 }
 
+public sealed class VoiceGeneratorResolver(
+    MockVoiceGenerator mock,
+    AzureSpeechVoiceGenerator azure) : IVoiceGeneratorResolver
+{
+    public IVoiceGenerator Resolve(string providerName)
+    {
+        if (string.Equals(providerName, azure.ProviderName, StringComparison.OrdinalIgnoreCase))
+        {
+            if (!azure.IsConfigured)
+                throw new InvalidOperationException("Azure Speech is selected in Settings, but 'AiProviders:AzureSpeech:Key' and 'AiProviders:AzureSpeech:Region' are not configured.");
+            return azure;
+        }
+        return mock;
+    }
+
+    public IReadOnlyList<(string ProviderName, bool IsConfigured, string SetupHint)> ListProviders() =>
+    [
+        (mock.ProviderName, true, "Free built-in PCM WAV synthesizer (no key needed)"),
+        (azure.ProviderName, azure.IsConfigured, "AiProviders:AzureSpeech:Key & AiProviders:AzureSpeech:Region (500K chars/mo free)")
+    ];
+}
+
+public sealed class ImageGeneratorResolver(
+    MockImageGenerator mock,
+    OpenAiImageGenerator openAi) : IImageGeneratorResolver
+{
+    public IImageGenerator Resolve(string providerName)
+    {
+        if (string.Equals(providerName, openAi.ProviderName, StringComparison.OrdinalIgnoreCase))
+        {
+            if (!openAi.IsConfigured)
+                throw new InvalidOperationException("OpenAI Images is selected in Settings, but 'AiProviders:OpenAI:ApiKey' is not configured.");
+            return openAi;
+        }
+        return mock;
+    }
+
+    public IReadOnlyList<(string ProviderName, bool IsConfigured, string SetupHint)> ListProviders() =>
+    [
+        (mock.ProviderName, true, "Free built-in vertical 9:16 PNG renderer (no key needed)"),
+        (openAi.ProviderName, openAi.IsConfigured, "AiProviders:OpenAI:ApiKey")
+    ];
+}
+
 public static class DependencyInjection
 {
     public static IServiceCollection AddAiProviders(this IServiceCollection services)
@@ -27,8 +71,19 @@ public static class DependencyInjection
         services.AddTransient<IAgentChatClient>(sp => sp.GetRequiredService<AnthropicClaudeChatClient>());
         services.AddHttpClient<GoogleGeminiChatClient>();
         services.AddTransient<IAgentChatClient>(sp => sp.GetRequiredService<GoogleGeminiChatClient>());
-
         services.AddTransient<IAgentChatClientResolver, AgentChatClientResolver>();
+
+        services.AddSingleton<MockVoiceGenerator>();
+        services.AddHttpClient<AzureSpeechVoiceGenerator>();
+        services.AddTransient<IVoiceGeneratorResolver, VoiceGeneratorResolver>();
+
+        services.AddSingleton<MockImageGenerator>();
+        services.AddHttpClient<OpenAiImageGenerator>();
+        services.AddTransient<IImageGeneratorResolver, ImageGeneratorResolver>();
+
+        services.AddHttpClient<RssSourceResearcher>();
+        services.AddTransient<ISourceResearcher>(sp => sp.GetRequiredService<RssSourceResearcher>());
+
         return services;
     }
 }

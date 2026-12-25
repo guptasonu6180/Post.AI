@@ -1,0 +1,138 @@
+@page "/music"
+@rendermode InteractiveServer
+@attribute [Authorize]
+@using Microsoft.EntityFrameworkCore
+@using StoryPoster.Infrastructure.Persistence
+@inject IDbContextFactory<StoryPosterDbContext> DbFactory
+
+<PageTitle>Music Library — StoryPoster</PageTitle>
+
+<h1>Licensed Music Library</h1>
+<p class="sp-subtitle">Only register original or properly licensed ambient tracks (never copyrighted songs or broadcast audio).</p>
+
+@if (!string.IsNullOrEmpty(_msg))
+{
+    <div class="sp-alert-ok">@_msg</div>
+}
+@if (!string.IsNullOrEmpty(_err))
+{
+    <div class="sp-alert">@_err</div>
+}
+
+<div class="sp-card" style="margin-bottom:20px;">
+    <h2 style="margin:0 0 12px; font-size:16px;">Register Licensed Track</h2>
+    <div class="sp-form-grid">
+        <div class="sp-field">
+            <label>Title</label>
+            <input @bind="_title" placeholder="e.g., Calm Flute Ambient" />
+        </div>
+        <div class="sp-field">
+            <label>Mood</label>
+            <input @bind="_mood" placeholder="e.g., Reflective, Epic, Devotional" />
+        </div>
+        <div class="sp-field">
+            <label>Local File Path (MP3/WAV)</label>
+            <input @bind="_storageKey" placeholder="assets/music/calm-flute.mp3" />
+        </div>
+        <div class="sp-field">
+            <label>License Type</label>
+            <input @bind="_licenseType" placeholder="e.g., Original / CC0 / Pixabay License" />
+        </div>
+        <div class="sp-field">
+            <label>License URL (optional)</label>
+            <input @bind="_licenseUrl" placeholder="https://..." />
+        </div>
+        <div class="sp-field">
+            <label>Attribution Text (optional)</label>
+            <input @bind="_attribution" placeholder="Credit text if required by license" />
+        </div>
+    </div>
+    <button class="sp-btn" style="margin-top:8px;" @onclick="AddTrackAsync" disabled="@_busy">Add Track</button>
+</div>
+
+<div class="sp-card">
+    <h2 style="margin:0 0 12px; font-size:16px;">Registered Tracks (@_tracks.Count)</h2>
+    @if (_tracks.Count == 0)
+    {
+        <p style="color:var(--sp-muted); margin:0;">No music tracks registered yet. Videos render cleanly with voiceover-only until you add tracks.</p>
+    }
+    else
+    {
+        <table class="sp-table">
+            <thead>
+                <tr><th>Title</th><th>Mood</th><th>License</th><th>File</th><th>Status</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var t in _tracks)
+                {
+                    <tr>
+                        <td><strong>@t.Title</strong><br /><span style="font-size:12px; color:var(--sp-muted);">@t.AttributionText</span></td>
+                        <td>@t.Mood</td>
+                        <td>@t.LicenseType</td>
+                        <td><div class="sp-code">@t.StorageKey</div></td>
+                        <td><span class="sp-badge">@(t.IsActive ? "Active" : "Disabled")</span></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+@code {
+    private List<MusicTrack> _tracks = [];
+    private string _title = "";
+    private string _mood = "Reflective";
+    private string _storageKey = "";
+    private string _licenseType = "CC0 / Original";
+    private string _licenseUrl = "";
+    private string _attribution = "";
+    private bool _busy;
+    private string? _msg;
+    private string? _err;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _tracks = await db.MusicTracks.OrderByDescending(t => t.CreatedAtUtc).ToListAsync();
+    }
+
+    private async Task AddTrackAsync()
+    {
+        _msg = null;
+        _err = null;
+        if (string.IsNullOrWhiteSpace(_title) || string.IsNullOrWhiteSpace(_storageKey) || string.IsNullOrWhiteSpace(_licenseType))
+        {
+            _err = "Title, file path, and license type are required.";
+            return;
+        }
+
+        _busy = true;
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            db.MusicTracks.Add(new MusicTrack
+            {
+                Title = _title.Trim(),
+                Mood = string.IsNullOrWhiteSpace(_mood) ? null : _mood.Trim(),
+                StorageKey = _storageKey.Trim(),
+                LicenseType = _licenseType.Trim(),
+                LicenseUrl = string.IsNullOrWhiteSpace(_licenseUrl) ? null : _licenseUrl.Trim(),
+                AttributionText = string.IsNullOrWhiteSpace(_attribution) ? null : _attribution.Trim(),
+                IsActive = true
+            });
+            await db.SaveChangesAsync();
+            _title = "";
+            _storageKey = "";
+            _licenseUrl = "";
+            _attribution = "";
+            await LoadAsync();
+            _msg = "Licensed track added.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+}

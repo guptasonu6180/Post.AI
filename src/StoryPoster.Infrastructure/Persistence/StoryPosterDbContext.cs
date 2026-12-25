@@ -64,6 +64,10 @@ public class StoryPosterDbContext(DbContextOptions<StoryPosterDbContext> options
             e.Property(x => x.MonthlyAiBudgetUsd).HasPrecision(10, 4);
             e.Property(x => x.ActiveAgentProvider).HasMaxLength(50).IsRequired();
             e.Property(x => x.ActiveAgentModel).HasMaxLength(120).IsRequired();
+            e.Property(x => x.ActiveVoiceProvider).HasMaxLength(50).IsRequired().HasDefaultValue("Mock");
+            e.Property(x => x.ActiveImageProvider).HasMaxLength(50).IsRequired().HasDefaultValue("Mock");
+            e.Property(x => x.DefaultEnglishVoiceId).HasMaxLength(120).IsRequired().HasDefaultValue("en-IN-PrabhatNeural");
+            e.Property(x => x.DefaultHindiVoiceId).HasMaxLength(120).IsRequired().HasDefaultValue("hi-IN-MadhurNeural");
             e.Property(x => x.DailyDigestTimeLocal).HasMaxLength(10).IsRequired();
             e.Property(x => x.PausedByUserId).HasMaxLength(450);
             e.Property(x => x.RowVersion).IsRowVersion();

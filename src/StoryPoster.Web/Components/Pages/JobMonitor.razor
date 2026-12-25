@@ -1,0 +1,159 @@
+@page "/jobs"
+@rendermode InteractiveServer
+@attribute [Authorize]
+@using Microsoft.EntityFrameworkCore
+@using StoryPoster.Infrastructure.Persistence
+@inject IDbContextFactory<StoryPosterDbContext> DbFactory
+@inject IAiBudgetGuard BudgetGuard
+
+<PageTitle>Job &amp; Cost Monitor — StoryPoster</PageTitle>
+
+<h1>Job &amp; Cost Monitor</h1>
+<p class="sp-subtitle">Live AI spending against your IST daily/monthly caps, generation history, and alert inbox.</p>
+
+@if (_budget is not null)
+{
+    <div class="sp-grid">
+        <div class="sp-card">
+            <div class="sp-stat-label">Today's AI Spend (IST)</div>
+            <div class="sp-stat-value @(_budget.RemainingDailyUsd <= 0.1m ? "danger" : "ok")" style="font-size:22px;">
+                $@_budget.TodaySpendUsd.ToString("F4") / $@_budget.DailyLimitUsd.ToString("F2")
+            </div>
+        </div>
+        <div class="sp-card">
+            <div class="sp-stat-label">Monthly AI Spend (IST)</div>
+            <div class="sp-stat-value @(_budget.RemainingMonthlyUsd <= 1m ? "warn" : "ok")" style="font-size:22px;">
+                $@_budget.MonthSpendUsd.ToString("F4") / $@_budget.MonthlyLimitUsd.ToString("F2")
+            </div>
+        </div>
+        <div class="sp-card">
+            <div class="sp-stat-label">Recent Generation Jobs</div>
+            <div class="sp-stat-value" style="font-size:22px;">@_jobs.Count</div>
+        </div>
+        <div class="sp-card">
+            <div class="sp-stat-label">Unread Alerts</div>
+            <div class="sp-stat-value @(_alerts.Any(a => !a.IsRead) ? "warn" : "ok")" style="font-size:22px;">@_alerts.Count(a => !a.IsRead)</div>
+        </div>
+    </div>
+}
+
+<div class="sp-card" style="margin-bottom:20px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <h2 style="margin:0; font-size:16px;">Notifications &amp; Alerts</h2>
+        <button class="sp-btn sp-btn-ghost" @onclick="MarkAllReadAsync">Mark all read</button>
+    </div>
+    @if (_alerts.Count == 0)
+    {
+        <p style="margin:0; color:var(--sp-muted);">No alerts yet.</p>
+    }
+    else
+    {
+        <table class="sp-table">
+            <thead><tr><th>When (UTC)</th><th>Level</th><th>Title</th><th>Message</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var n in _alerts)
+                {
+                    <tr style="opacity:@(n.IsRead ? "0.6" : "1");">
+                        <td>@n.CreatedAtUtc.ToString("MM-dd HH:mm")</td>
+                        <td><span class="sp-badge">@n.Severity</span></td>
+                        <td><strong>@n.Title</strong></td>
+                        <td>@n.Message</td>
+                        <td>
+                            @if (!n.IsRead)
+                            {
+                                <button class="sp-btn sp-btn-ghost" style="padding:4px 8px; font-size:11px;" @onclick="() => MarkReadAsync(n.Id)">Read</button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+<div class="sp-card" style="margin-bottom:20px;">
+    <h2 style="margin:0 0 10px; font-size:16px;">AI Spend Breakdown (Last 50 Entries)</h2>
+    @if (_spend.Count == 0)
+    {
+        <p style="margin:0; color:var(--sp-muted);">No AI spend logged yet (Mock providers cost $0).</p>
+    }
+    else
+    {
+        <table class="sp-table">
+            <thead><tr><th>When (UTC)</th><th>Category</th><th>Provider / Model</th><th>Units (In/Out)</th><th>Est. Cost</th></tr></thead>
+            <tbody>
+                @foreach (var s in _spend)
+                {
+                    <tr>
+                        <td>@s.OccurredAtUtc.ToString("MM-dd HH:mm:ss")</td>
+                        <td>@s.Category</td>
+                        <td>@s.ProviderName / <code>@s.ModelName</code></td>
+                        <td>@s.InputUnits / @s.OutputUnits</td>
+                        <td>$@s.EstimatedCostUsd.ToString("F6")</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+<div class="sp-card">
+    <h2 style="margin:0 0 10px; font-size:16px;">Generation Job Logs (Last 50)</h2>
+    @if (_jobs.Count == 0)
+    {
+        <p style="margin:0; color:var(--sp-muted);">No generation jobs logged yet.</p>
+    }
+    else
+    {
+        <table class="sp-table">
+            <thead><tr><th>When (UTC)</th><th>Stage</th><th>Provider</th><th>Status</th><th>Duration</th><th>Cost</th><th>Error</th></tr></thead>
+            <tbody>
+                @foreach (var j in _jobs)
+                {
+                    <tr>
+                        <td>@j.CreatedAtUtc.ToString("MM-dd HH:mm:ss")</td>
+                        <td>@j.Stage</td>
+                        <td>@j.ProviderName</td>
+                        <td><span class="sp-badge">@j.Status</span></td>
+                        <td>@(j.DurationMs is > 0 ? $"{j.DurationMs} ms" : "-")</td>
+                        <td>$@j.EstimatedCostUsd.ToString("F5")</td>
+                        <td><span style="font-size:12px; color:#fecaca;">@j.ErrorDetail</span></td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+@code {
+    private AiBudgetStatus? _budget;
+    private List<AppNotification> _alerts = [];
+    private List<AiSpendLedger> _spend = [];
+    private List<GenerationJobLog> _jobs = [];
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        _budget = await BudgetGuard.GetStatusAsync();
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _alerts = await db.AppNotifications.OrderByDescending(n => n.CreatedAtUtc).Take(30).ToListAsync();
+        _spend = await db.AiSpendLedger.OrderByDescending(s => s.OccurredAtUtc).Take(50).ToListAsync();
+        _jobs = await db.GenerationJobLogs.OrderByDescending(j => j.CreatedAtUtc).Take(50).ToListAsync();
+    }
+
+    private async Task MarkReadAsync(Guid id)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var item = await db.AppNotifications.FindAsync(id);
+        if (item is not null) { item.IsRead = true; await db.SaveChangesAsync(); }
+        await LoadAsync();
+    }
+
+    private async Task MarkAllReadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        await db.AppNotifications.Where(n => !n.IsRead).ExecuteUpdateAsync(s => s.SetProperty(n => n.IsRead, true));
+        await LoadAsync();
+    }
+}

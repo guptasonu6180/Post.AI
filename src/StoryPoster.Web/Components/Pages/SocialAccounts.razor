@@ -1,0 +1,229 @@
+@page "/accounts"
+@rendermode InteractiveServer
+@attribute [Authorize]
+@using Microsoft.EntityFrameworkCore
+@using StoryPoster.Infrastructure.Persistence
+@using StoryPoster.Infrastructure.Storage
+@using StoryPoster.Publishing.Abstractions
+@using StoryPoster.Publishing.Meta
+@using StoryPoster.Publishing.YouTube
+@inject IDbContextFactory<StoryPosterDbContext> DbFactory
+@inject YouTubeOAuthService YouTubeOAuth
+@inject MetaOAuthService MetaOAuth
+@inject CloudflareR2MediaStorage R2Storage
+@inject IEnumerable<ISocialPublisher> Publishers
+@inject ITokenProtector TokenProtector
+
+<PageTitle>Social Accounts — StoryPoster</PageTitle>
+
+<h1>Social Accounts</h1>
+<p class="sp-subtitle">Official OAuth &amp; APIs only. Tokens are encrypted at rest with ASP.NET Core Data Protection. No passwords or browser automation.</p>
+
+@if (!string.IsNullOrEmpty(_message))
+{
+    <div class="sp-alert-ok">@_message</div>
+}
+@if (!string.IsNullOrEmpty(_error))
+{
+    <div class="sp-alert">@_error</div>
+}
+
+<div class="sp-card" style="margin-bottom:20px;">
+    <h2 style="margin:0 0 12px; font-size:16px;">Connect a Channel</h2>
+    <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center;">
+        @if (YouTubeOAuth.IsConfigured)
+        {
+            <a class="sp-btn" href="/oauth/youtube/start">Connect YouTube Channel (OAuth)</a>
+        }
+        else
+        {
+            <span class="sp-badge">YouTube OAuth Not Configured</span>
+        }
+
+        @if (MetaOAuth.IsConfigured)
+        {
+            <a class="sp-btn" href="/oauth/meta/start">Connect Facebook &amp; Instagram Reels (OAuth)</a>
+        }
+        else
+        {
+            <span class="sp-badge">Meta OAuth Not Configured</span>
+        }
+
+        <span class="sp-badge">@(R2Storage.IsR2Configured ? "Cloudflare R2 Ready (IG Reels)" : "R2 Not Configured (Needed for IG Reels)")</span>
+    </div>
+    <p style="font-size:12px; color:var(--sp-muted); margin:10px 0 0;">
+        Keys via User Secrets: <code>OAuth:YouTube:ClientId/ClientSecret</code>, <code>OAuth:Meta:AppId/AppSecret</code>, and <code>Storage:R2:AccountId/BucketName/AccessKeyId/SecretAccessKey</code>.
+    </p>
+</div>
+
+<div class="sp-card" style="margin-bottom:20px;">
+    <h2 style="margin:0 0 12px; font-size:16px;">Connected Accounts (@_accounts.Count)</h2>
+    @if (_accounts.Count == 0)
+    {
+        <p style="margin:0; color:var(--sp-muted);">No social accounts connected yet.</p>
+    }
+    else
+    {
+        <table class="sp-table">
+            <thead><tr><th>Platform</th><th>Display Name</th><th>External ID</th><th>Token Expiry (UTC)</th><th>Status</th><th>Actions</th></tr></thead>
+            <tbody>
+                @foreach (var a in _accounts)
+                {
+                    <tr>
+                        <td><strong>@a.Platform</strong></td>
+                        <td>@a.DisplayName</td>
+                        <td><code>@a.ExternalAccountId</code></td>
+                        <td>@(a.TokenExpiresAtUtc?.ToString("yyyy-MM-dd HH:mm") ?? "Refreshable")</td>
+                        <td>
+                            <span class="sp-badge">@(a.IsEnabled ? "Enabled" : "Disabled")</span>
+                            @if (!string.IsNullOrEmpty(a.LastError))
+                            {
+                                <div style="font-size:11px; color:#fecaca; margin-top:4px;">@a.LastError</div>
+                            }
+                        </td>
+                        <td style="display:flex; gap:6px;">
+                            <button class="sp-btn sp-btn-ghost" style="padding:5px 8px; font-size:11px;" @onclick="() => CheckHealthAsync(a.Id)" disabled="@_busy">Health</button>
+                            <button class="sp-btn sp-btn-ghost" style="padding:5px 8px; font-size:11px;" @onclick="() => ToggleEnabledAsync(a.Id)" disabled="@_busy">
+                                @(a.IsEnabled ? "Disable" : "Enable")
+                            </button>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+<div class="sp-card">
+    <h2 style="margin:0 0 12px; font-size:16px;">Recent Publish Targets</h2>
+    @if (_targets.Count == 0)
+    {
+        <p style="margin:0; color:var(--sp-muted);">No scheduled or published targets yet.</p>
+    }
+    else
+    {
+        <table class="sp-table">
+            <thead><tr><th>Platform</th><th>Episode</th><th>Scheduled (UTC)</th><th>Status</th><th>AI Flag</th><th>Result / Error</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var t in _targets)
+                {
+                    <tr>
+                        <td>@t.SocialAccount.Platform</td>
+                        <td>@t.Episode.CaptionTitle</td>
+                        <td>@t.ScheduledUtc.ToString("MM-dd HH:mm")</td>
+                        <td><span class="sp-badge">@t.Status</span></td>
+                        <td>@(t.AiLabelApplied ? "✓ Applied" : "-")</td>
+                        <td>
+                            @if (!string.IsNullOrEmpty(t.ExternalPostUrl))
+                            {
+                                <a href="@t.ExternalPostUrl" target="_blank" rel="noopener">View Post ↗</a>
+                            }
+                            else if (!string.IsNullOrEmpty(t.LastErrorMessage))
+                            {
+                                <span style="font-size:11px; color:#fecaca;">@t.LastErrorMessage</span>
+                            }
+                        </td>
+                        <td>
+                            @if (t.Status == PublishStatus.Failed)
+                            {
+                                <button class="sp-btn sp-btn-ghost" style="padding:4px 8px; font-size:11px;" @onclick="() => RetryAsync(t.Id)">Retry</button>
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "connected")] public string? Connected { get; set; }
+    [SupplyParameterFromQuery(Name = "count")] public int? ConnectedCount { get; set; }
+    [SupplyParameterFromQuery(Name = "error")] public string? ErrorQuery { get; set; }
+
+    private List<SocialAccount> _accounts = [];
+    private List<PublishTarget> _targets = [];
+    private bool _busy;
+    private string? _message;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (Connected == "youtube")
+            _message = "YouTube channel connected and OAuth tokens encrypted at rest.";
+        else if (Connected == "meta")
+            _message = $"Connected {ConnectedCount ?? 0} Meta account(s) (Facebook Page / Instagram Reels) with encrypted tokens.";
+        else if (!string.IsNullOrEmpty(ErrorQuery))
+            _error = ErrorQuery switch
+            {
+                "youtube_not_configured" => "Configure OAuth:YouTube:ClientId and OAuth:YouTube:ClientSecret via User Secrets first.",
+                "meta_not_configured" => "Configure OAuth:Meta:AppId and OAuth:Meta:AppSecret via User Secrets first.",
+                "invalid_oauth_state" => "OAuth state check failed. Please try connecting again.",
+                _ => $"Connection error: {ErrorQuery}"
+            };
+
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _accounts = await db.SocialAccounts.OrderBy(a => a.Platform).ThenBy(a => a.DisplayName).ToListAsync();
+        _targets = await db.PublishTargets
+            .Include(t => t.Episode)
+            .Include(t => t.SocialAccount)
+            .OrderByDescending(t => t.ScheduledUtc)
+            .Take(50)
+            .ToListAsync();
+    }
+
+    private async Task ToggleEnabledAsync(Guid id)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var acc = await db.SocialAccounts.FindAsync(id);
+        if (acc is not null) { acc.IsEnabled = !acc.IsEnabled; acc.UpdatedAtUtc = DateTimeOffset.UtcNow; await db.SaveChangesAsync(); }
+        await LoadAsync();
+    }
+
+    private async Task CheckHealthAsync(Guid id)
+    {
+        _busy = true; _message = null; _error = null;
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var acc = await db.SocialAccounts.FindAsync(id);
+            if (acc is null) return;
+
+            var key = acc.Platform.ToString().ToLowerInvariant();
+            var pub = Publishers.FirstOrDefault(p => string.Equals(p.PlatformKey, key, StringComparison.OrdinalIgnoreCase));
+            if (pub is null) { _error = $"No publisher plugin registered for {key}."; return; }
+
+            var access = TokenProtector.Unprotect(acc.EncryptedAccessToken);
+            var refresh = string.IsNullOrEmpty(acc.EncryptedRefreshToken) ? null : TokenProtector.Unprotect(acc.EncryptedRefreshToken);
+            var health = await pub.CheckHealthAsync(new SocialAccountCredentials(acc.ExternalAccountId, access, refresh, acc.TokenExpiresAtUtc));
+
+            acc.LastHealthCheckUtc = DateTimeOffset.UtcNow;
+            acc.LastError = health.IsHealthy ? null : health.ErrorMessage;
+            await db.SaveChangesAsync();
+
+            if (health.IsHealthy) _message = $"{acc.DisplayName} is healthy (daily quota limit: {health.RemainingDailyQuota}).";
+            else _error = health.ErrorMessage;
+        }
+        finally { _busy = false; await LoadAsync(); }
+    }
+
+    private async Task RetryAsync(Guid targetId)
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var target = await db.PublishTargets.FindAsync(targetId);
+        if (target is not null && target.Status == PublishStatus.Failed)
+        {
+            target.Status = PublishStatus.Pending;
+            target.NextRetryUtc = DateTimeOffset.UtcNow;
+            target.UpdatedAtUtc = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync();
+            _message = "Queued for retry on next publish worker tick.";
+        }
+        await LoadAsync();
+    }
+}

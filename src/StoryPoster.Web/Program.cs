@@ -7,9 +7,13 @@ using StoryPoster.Application;
 using StoryPoster.Infrastructure;
 using StoryPoster.Infrastructure.Persistence;
 using StoryPoster.Infrastructure.Services;
+using StoryPoster.Media;
 using StoryPoster.Providers.AI;
+using StoryPoster.Publishing.Meta;
+using StoryPoster.Publishing.YouTube;
 using StoryPoster.Web.Components;
 using StoryPoster.Web.Endpoints;
+using StoryPoster.Web.Jobs;
 using StoryPoster.Web.Security;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -19,8 +23,12 @@ var connectionString = builder.Configuration.GetConnectionString(StoryPoster.Inf
 
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddMediaPipeline(builder.Configuration);
 builder.Services.AddAgent();
 builder.Services.AddAiProviders();
+builder.Services.AddYouTubePublisher();
+builder.Services.AddMetaPublishers();
+builder.Services.AddScoped<PublishWorkerJob>();
 
 builder.Services.AddIdentityCore<ApplicationUser>(options =>
     {
@@ -96,6 +104,31 @@ else
     app.UseHsts();
 }
 
+// Schedule daily digest job in Asia/Kolkata (respects the global Kill Switch at runtime).
+using (var jobScope = app.Services.CreateScope())
+{
+    var recurringJobs = jobScope.ServiceProvider.GetRequiredService<IRecurringJobManager>();
+    var digestBaseUrl = app.Configuration["StoryPoster:PublicBaseUrl"] ?? "https://localhost:7106";
+    var istZone = StoryPoster.Domain.Services.ScheduleSlotCalculator.ResolveTimeZone("Asia/Kolkata");
+    recurringJobs.AddOrUpdate<DailyDigestService>(
+        "daily-digest",
+        svc => svc.SendDailyDigestAsync(digestBaseUrl, false, CancellationToken.None),
+        "0 21 * * *",
+        new RecurringJobOptions { TimeZone = istZone });
+
+    recurringJobs.AddOrUpdate<PublishWorkerJob>(
+        "publish-due-targets",
+        job => job.ProcessDueTargetsAsync(CancellationToken.None),
+        "* * * * *",
+        new RecurringJobOptions { TimeZone = istZone });
+
+    recurringJobs.AddOrUpdate<WeeklyStrategyService>(
+        "weekly-strategy",
+        svc => svc.GenerateWeeklyRecommendationsAsync(null, false, CancellationToken.None),
+        "0 8 * * 1",
+        new RecurringJobOptions { TimeZone = istZone });
+}
+
 app.UseHttpsRedirection();
 app.UseStaticFiles();
 app.UseAuthentication();
@@ -105,6 +138,9 @@ app.UseAntiforgery();
 app.MapHealthChecks("/health");
 app.MapAuthEndpoints();
 app.MapActionLinkEndpoints();
+app.MapMediaEndpoints();
+app.MapYouTubeOAuthEndpoints();
+app.MapMetaOAuthEndpoints();
 
 app.UseHangfireDashboard("/hangfire", new DashboardOptions
 {

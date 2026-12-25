@@ -1,59 +1,26 @@
 # StoryPoster
 
-Batch short-video creation, approval, and multi-platform scheduling studio built on **.NET 10 LTS**, **ASP.NET Core Blazor**, **EF Core + SQL Server**, **Hangfire**, and **FFmpeg**.
+Batch short-video creation, approval, AI management, and multi-platform scheduling studio built on **.NET 10 LTS**, **ASP.NET Core Blazor**, **EF Core + SQL Server**, **Hangfire**, and **FFmpeg**.
 
-## Current Status
-**Phase 1 — Foundation & Database** is complete and verified.
-
-### What's included in Phase 1
-- Clean modular solution pinned to **.NET 10 LTS** (`global.json`, central versions in `Directory.Packages.props`).
-- **Domain model & content guardrails** (`StoryPoster.Domain`):
-  - `Series`, `Episode`, `EpisodeScene`, `EpisodeAsset`, `EpisodeSource`, `EpisodeApproval`, `MusicTrack`, `SocialAccount`, `PublishTarget`, `PublishAttempt`, `GenerationJobLog`, `AppNotification`.
-  - `ScheduleSlotCalculator` (`Asia/Kolkata` local slots → UTC).
-  - `ContentHashCalculator` + automatic approval revocation when approved content changes.
-  - Content rules enforced in `Episode.CanApprove`: Mythology requires source note + tradition type; Cricket & India News require verified source links; final video required.
-- **Provider & publisher abstractions** (`StoryPoster.Application`, `StoryPoster.Publishing.Abstractions`):
-  - `IScriptGenerator`, `IVoiceGenerator`, `IImageGenerator`, `ISourceResearcher`, `IMediaStorage`, `ITokenProtector`, `INotificationService`, `ISocialPublisher`.
-  - `EpisodeApprovalService` and `PublishGuard` (blocks unapproved, disabled, already-published, or ambiguous `NeedsManualCheck` targets).
-- **Persistence & security** (`StoryPoster.Infrastructure`):
-  - EF Core 10 + SQL Server (`InitialCreate` migration applied to `MSSQLLocalDB`).
-  - Unique constraints enforcing *never post twice* (`(EpisodeId, SocialAccountId)` and `IdempotencyKey`).
-  - ASP.NET Core **Data Protection** keys persisted to SQL Server (`DataProtectionKeys`) + `DataProtectionTokenProtector` for encrypting OAuth tokens at rest.
-  - `LocalMediaStorage` with path-traversal protection.
-- **Web app shell** (`StoryPoster.Web`):
-  - Single-owner locked setup (`/setup`), cookie sign-in (`/login`), explicit antiforgery validation on `/auth/*` endpoints.
-  - Hangfire SQL Server storage + server + authenticated `/hangfire` dashboard.
-  - Live SQL-backed Dashboard (`/`) and navigation shell for Phases 2–8.
+## All 8 Phases Complete
+1. **Foundation & DB** — `.NET 10 LTS`, EF Core 10 + SQL Server, single-owner locked `/setup` & `/login`, ASP.NET Core Data Protection token encryption, Hangfire `/hangfire` dashboard, hard *never post twice* unique constraints.
+2. **AI Manager & Series/Script Workflow** — `Channel` & BCP-47 `LanguageProfile` (`en-IN`, `hi-IN`), global **Pause All Automation** kill switch, IST daily/monthly AI budget guard (`AiSpendLedger`), 8 allow-listed tool handlers, swappable **Mock / Claude / Gemini** providers, `/series` wizard, `/series/{id}` script editor, `/agent` audit center, `/settings`.
+3. **Voice, Images & Asset Pipeline** — `Mock` + **Azure AI Speech** (`en-IN` / `hi-IN`) TTS, `Mock` + **OpenAI** vertical image generation, versioned assets with SHA-256 hashing, per-scene regeneration, `/media/{assetId}` authenticated preview.
+4. **FFmpeg 1080×1920 MP4 + Captions** — `libass` + HarfBuzz Devanagari-safe `.ass` captions, Ken Burns motion presets, licensed background music library (`/music`) with ducking, H.264 `yuv420p` 30 fps AAC 48 kHz `+faststart`.
+5. **Review Studio, IST Calendar & Daily Digest** — `/review` batch approval queue with `ApprovedContentHash` locking & audit trail, `/calendar` grouped by `Asia/Kolkata`, `/jobs` spend/alert monitor, Email (SMTP) & Telegram daily digest (21:00 IST) with single-use 24h approve/reject links (`/action/{token}`).
+6. **YouTube Shorts & Analytics Plug-in** — Official OAuth 2.0 (`/oauth/youtube/*`), resumable `videos.insert` with `status.containsSyntheticMedia = true`, YouTube Analytics API v2, `PublishWorkerJob` (every minute, atomic SQL claim, exponential backoff, `NeedsManualCheck` safety).
+7. **Instagram & Facebook Reels Plug-ins + Cloudflare R2** — Official Meta Graph API `v27.0` (`/oauth/meta/*`), async Reels container polling, 3-phase Facebook Page Reels upload, `is_ai_generated = true`, pure-managed AWS SigV4 presigned URLs for Cloudflare R2.
+8. **Weekly AI Strategy + Cricket & India News Mode** — `RssSourceResearcher` (mandatory source link verification before approval; never invents scores/quotes), `WeeklyStrategyService` (Mondays 08:00 IST), and [DEPLOYMENT.md](DEPLOYMENT.md).
 
 ## Run Locally (Windows)
 
 ```powershell
-# 1. Start LocalDB (if not already running)
 sqllocaldb start MSSQLLocalDB
-
-# 2. Run unit tests
 dotnet test StoryPoster.sln
-
-# 3. Apply migrations (Development mode also runs migrations automatically on startup)
-dotnet tool restore
-dotnet ef database update --project src/StoryPoster.Infrastructure --startup-project src/StoryPoster.Web
-
-# 4. Run the web app
-dotnet run --project src/StoryPoster.Web
+dotnet run --project src/StoryPoster.Web --launch-profile https
 ```
 
-Then open the URL printed by Kestrel (e.g., `https://localhost:7xxx`):
-1. First visit redirects to **`/setup`** to create your single owner account. Once created, `/setup` is permanently locked.
-2. You'll land on the **Dashboard** (`/`).
-3. Background job dashboard is at **`/hangfire`** (requires sign-in).
-4. Health check is at **`/health`**.
+Open **`https://localhost:7106`** (first visit creates your one-time owner account at `/setup`).
 
 ## Secrets Policy
-Never store API keys, OAuth client secrets, or connection strings with passwords in `appsettings.json` or Git. Use .NET User Secrets locally:
-
-```powershell
-dotnet user-secrets set "KeyName" "Value" --project src/StoryPoster.Web
-```
-
-## Next Phase
-**Phase 2 — Series Planner & Script Workflow**: `IScriptGenerator` (+ deterministic Mock provider & chosen live LLM provider), Series creation wizard (topic, content type, EN/HI, part count, start date, 10:00 & 20:00 IST), mythology source-note guardrails, and script editor/regeneration.
+All keys live in **.NET User Secrets** (dev) or **environment variables** (prod) — never in Git or `appsettings.json`. See [DEPLOYMENT.md](DEPLOYMENT.md) for the complete environment variable reference and always-on Linux VPS guide.

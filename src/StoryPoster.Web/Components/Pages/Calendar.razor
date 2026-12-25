@@ -1,0 +1,84 @@
+@page "/calendar"
+@rendermode InteractiveServer
+@attribute [Authorize]
+@using Microsoft.EntityFrameworkCore
+@using StoryPoster.Infrastructure.Persistence
+@inject IDbContextFactory<StoryPosterDbContext> DbFactory
+
+<PageTitle>Calendar (IST) — StoryPoster</PageTitle>
+
+<h1>Publishing Calendar (Asia/Kolkata)</h1>
+<p class="sp-subtitle">All planned, approved, and scheduled slots grouped by IST date (default 10:00 &amp; 20:00 IST).</p>
+
+@if (_days.Count == 0)
+{
+    <div class="sp-card">
+        <p style="margin:0; color:var(--sp-muted);">No scheduled episodes yet. Plan your first series in <a href="/series">Series Planner</a>.</p>
+    </div>
+}
+else
+{
+    @foreach (var day in _days)
+    {
+        <div class="sp-card" style="margin-bottom:14px;">
+            <div style="font-size:15px; font-weight:700; margin-bottom:10px; color:var(--sp-accent);">
+                @day.Key.ToString("ddd, dd MMM yyyy") (IST)
+            </div>
+            <table class="sp-table">
+                <thead>
+                    <tr><th>Time (IST)</th><th>UTC</th><th>Episode</th><th>Language</th><th>Approval</th><th>Platform Targets</th><th></th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var ep in day.OrderBy(x => x.ScheduledLocalDateTime))
+                    {
+                        <tr>
+                            <td><strong>@ep.ScheduledLocalDateTime.ToString("HH:mm")</strong></td>
+                            <td style="color:var(--sp-muted);">@ep.ScheduledUtc.ToString("HH:mm")</td>
+                            <td>
+                                <strong>@ep.CaptionTitle</strong>
+                                <div style="font-size:11px; color:var(--sp-muted);">@ep.Series.Title · Part @ep.PartNumber</div>
+                            </td>
+                            <td>@ep.Series.LanguageCode</td>
+                            <td><span class="sp-badge">@ep.ApprovalStatus</span></td>
+                            <td>
+                                @if (ep.PublishTargets.Count == 0)
+                                {
+                                    <span style="font-size:12px; color:var(--sp-muted);">None yet</span>
+                                }
+                                else
+                                {
+                                    foreach (var pt in ep.PublishTargets)
+                                    {
+                                        <span class="sp-badge" style="margin-right:4px;">@pt.SocialAccount.Platform: @pt.Status</span>
+                                    }
+                                }
+                            </td>
+                            <td><a href="/series/@ep.SeriesId">Open →</a></td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+}
+
+@code {
+    private List<IGrouping<DateOnly, Episode>> _days = [];
+
+    protected override async Task OnInitializedAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var episodes = await db.Episodes
+            .Include(e => e.Series)
+            .Include(e => e.PublishTargets)
+                .ThenInclude(t => t.SocialAccount)
+            .OrderBy(e => e.ScheduledLocalDateTime)
+            .Take(200)
+            .ToListAsync();
+
+        _days = episodes
+            .GroupBy(e => DateOnly.FromDateTime(e.ScheduledLocalDateTime))
+            .OrderBy(g => g.Key)
+            .ToList();
+    }
+}

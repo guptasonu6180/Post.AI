@@ -1,11 +1,17 @@
 @page "/series/{Id:guid}"
 @rendermode InteractiveServer
 @attribute [Authorize]
+@using Microsoft.EntityFrameworkCore
+@using StoryPoster.Infrastructure.Persistence
 @inject IAgentRepository AgentRepo
 @inject SeriesPlanningService PlanningService
+@inject AssetGenerationService AssetService
+@inject VideoRenderService RenderService
+@inject ISourceResearcher SourceResearcher
+@inject IDbContextFactory<StoryPosterDbContext> DbFactory
 @inject AuthenticationStateProvider AuthState
 
-<PageTitle>Series Scripts — StoryPoster</PageTitle>
+<PageTitle>Series Scripts &amp; Videos — StoryPoster</PageTitle>
 
 <a href="/series" style="font-size:13px;">← Back to Series Planner</a>
 
@@ -15,15 +21,22 @@
 }
 else
 {
-    <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-top:10px; margin-bottom:20px;">
+    <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-top:10px; margin-bottom:14px;">
         <div>
             <h1>@_series.Title</h1>
             <p class="sp-subtitle" style="margin-bottom:0;">
                 @_series.ContentType · @_series.LanguageCode · @_series.PartCount parts · Timezone: @_series.TimeZoneId
             </p>
         </div>
-        <span class="sp-badge">@_series.Status</span>
+        <div style="display:flex; gap:8px; align-items:center;">
+            <span class="sp-badge">@(_ffmpegAvailable ? "FFmpeg Ready" : "FFmpeg Missing")</span>
+            <span class="sp-badge">@_series.Status</span>
+        </div>
     </div>
+    @if (!string.IsNullOrEmpty(_ffmpegDetail))
+    {
+        <div style="font-size:12px; color:var(--sp-muted); margin-bottom:14px;">@_ffmpegDetail</div>
+    }
 
     @if (!string.IsNullOrEmpty(_message))
     {
@@ -36,7 +49,20 @@ else
 
     @foreach (var ep in _series.Episodes.OrderBy(e => e.PartNumber))
     {
-        <div class="sp-card" style="margin-bottom:16px;">
+        var activeVoice = ep.Assets
+            .Where(a => a.AssetType == AssetType.Voiceover && a.IsActive)
+            .OrderByDescending(a => a.Version)
+            .FirstOrDefault();
+        var activeVideo = ep.Assets
+            .Where(a => a.AssetType == AssetType.FinalVideo && a.IsActive)
+            .OrderByDescending(a => a.Version)
+            .FirstOrDefault();
+        var activeAss = ep.Assets
+            .Where(a => a.AssetType == AssetType.SubtitlesAss && a.IsActive)
+            .OrderByDescending(a => a.Version)
+            .FirstOrDefault();
+
+        <div class="sp-card" style="margin-bottom:20px;">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
                 <div>
                     <strong style="font-size:16px;">Part @ep.PartNumber: @ep.CaptionTitle</strong>
@@ -90,23 +116,136 @@ else
                 </div>
             </div>
 
-            @if (ep.Scenes.Count > 0)
+            <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:16px; align-items:center;">
+                <button class="sp-btn" @onclick="() => SaveEpisodeAsync(ep)" disabled="@_busy">Save Edits</button>
+                <button class="sp-btn sp-btn-ghost" @onclick="() => RegenerateScriptAsync(ep)" disabled="@_busy">Regenerate Script</button>
+                <button class="sp-btn sp-btn-ghost" @onclick="() => GenerateAssetsAsync(ep)" disabled="@_busy">
+                    @(_busy ? "Working…" : "🎙 + 🖼 Generate Voice & Images")
+                </button>
+                <button class="sp-btn sp-btn-ghost" @onclick="() => RegenerateVoiceAsync(ep)" disabled="@_busy">Regenerate Voiceover</button>
+                <button class="sp-btn" @onclick="() => RenderVideoAsync(ep)" disabled="@_busy">
+                    @(_busy ? "Rendering…" : "🎬 Render 1080×1920 MP4")
+                </button>
+                <select @bind="ep.MusicTrackId" style="background:var(--sp-bg); border:1px solid var(--sp-border); color:var(--sp-text); padding:7px 10px; border-radius:8px; font-size:12px;">
+                    <option value="">No background music</option>
+                    @foreach (var track in _musicTracks)
+                    {
+                        <option value="@track.Id">🎵 @track.Title</option>
+                    }
+                </select>
+            </div>
+
+            @if (activeVideo is not null)
             {
-                <div style="margin:10px 0 14px; font-size:12px; color:var(--sp-muted);">
-                    <strong>Planned Visual Scenes (@ep.Scenes.Count):</strong>
-                    <ul style="margin:6px 0 0; padding-left:18px;">
-                        @foreach (var sc in ep.Scenes.OrderBy(x => x.SceneIndex))
-                        {
-                            <li>Scene @sc.SceneIndex (@sc.MotionPreset): @sc.ImagePrompt</li>
-                        }
-                    </ul>
+                <div style="border-top:1px solid var(--sp-border); padding-top:14px; margin-bottom:14px; display:flex; gap:18px; flex-wrap:wrap; align-items:flex-start;">
+                    <video controls preload="metadata" src="/media/@activeVideo.Id" style="width:200px; aspect-ratio:9/16; border-radius:8px; background:#000;"></video>
+                    <div>
+                        <div style="font-size:13px; font-weight:600; margin-bottom:6px;">Final 1080×1920 Video</div>
+                        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+                            <span class="sp-badge">@activeVideo.ProviderName · v@(activeVideo.Version)</span>
+                            <span class="sp-badge">@(activeVideo.SizeBytes / 1024) KB</span>
+                            @if (activeVideo.DurationMs is > 0)
+                            {
+                                <span class="sp-badge">@($"{activeVideo.DurationMs / 1000.0:F1}s")</span>
+                            }
+                        </div>
+                        <div style="font-size:12px; color:var(--sp-muted); display:flex; gap:14px;">
+                            <a href="/media/@activeVideo.Id" target="_blank" rel="noopener">Open MP4 ↗</a>
+                            @if (activeAss is not null)
+                            {
+                                <a href="/media/@activeAss.Id" target="_blank" rel="noopener">View .ASS Captions ↗</a>
+                            }
+                        </div>
+                    </div>
                 </div>
             }
 
-            <div style="display:flex; gap:10px;">
-                <button class="sp-btn" @onclick="() => SaveEpisodeAsync(ep)" disabled="@_busy">Save Edits</button>
-                <button class="sp-btn sp-btn-ghost" @onclick="() => RegenerateAsync(ep)" disabled="@_busy">Regenerate Script</button>
+            @if (_series.ContentType is ContentType.Cricket or ContentType.IndiaNews)
+            {
+                <div style="border-top:1px solid var(--sp-border); padding-top:14px; margin-bottom:14px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+                        <strong style="font-size:12px; color:var(--sp-accent);">Source Links (Required &amp; Must Be Verified Before Approval — Never Invent Scores or Quotes)</strong>
+                        <button class="sp-btn sp-btn-ghost" style="padding:5px 10px; font-size:11px;" @onclick="() => FetchSourcesAsync(ep)" disabled="@_busy">
+                            🔎 Fetch Current Sources (RSS)
+                        </button>
+                    </div>
+                    @if (ep.Sources.Count == 0)
+                    {
+                        <div style="font-size:12px; color:var(--sp-muted);">No sources attached yet. Click Fetch Current Sources to load live headlines &amp; links.</div>
+                    }
+                    else
+                    {
+                        foreach (var src in ep.Sources)
+                        {
+                            <div style="display:flex; align-items:center; gap:8px; margin-bottom:5px; font-size:12px;">
+                                <input type="checkbox" @bind="src.VerifiedByUser" />
+                                <a href="@src.Url" target="_blank" rel="noopener">@src.Title ↗</a>
+                                <span style="color:var(--sp-muted);">(@src.Publisher)</span>
+                            </div>
+                        }
+                    }
+                </div>
+            }
+
+            <div style="border-top:1px solid var(--sp-border); padding-top:14px; margin-bottom:14px;">
+                <div style="font-size:12px; color:var(--sp-muted); font-weight:600; margin-bottom:6px;">Voiceover</div>
+                @if (activeVoice is null)
+                {
+                    <div style="font-size:12px; color:var(--sp-muted);">Not generated yet. Click <strong>Generate Voice &amp; Images</strong> above.</div>
+                }
+                else
+                {
+                    <div style="display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+                        <audio controls preload="metadata" src="/media/@activeVoice.Id" style="height:36px;"></audio>
+                        <span class="sp-badge">@activeVoice.ProviderName · v@(activeVoice.Version)</span>
+                        <span style="font-size:12px; color:var(--sp-muted);">
+                            @(activeVoice.DurationMs is > 0 ? $"{activeVoice.DurationMs / 1000.0:F1}s" : "") · @(activeVoice.SizeBytes / 1024) KB
+                        </span>
+                    </div>
+                }
             </div>
+
+            @if (ep.Scenes.Count > 0)
+            {
+                <div style="border-top:1px solid var(--sp-border); padding-top:14px;">
+                    <div style="font-size:12px; color:var(--sp-muted); font-weight:600; margin-bottom:10px;">
+                        Visual Scenes (@ep.Scenes.Count)
+                    </div>
+                    <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(180px, 1fr)); gap:12px;">
+                        @foreach (var sc in ep.Scenes.OrderBy(x => x.SceneIndex))
+                        {
+                            var imgAsset = ep.Assets.FirstOrDefault(a => a.Id == sc.ActiveImageAssetId);
+                            <div style="background:var(--sp-bg); border:1px solid var(--sp-border); border-radius:8px; overflow:hidden; display:flex; flex-direction:column;">
+                                @if (imgAsset is not null)
+                                {
+                                    <img src="/media/@imgAsset.Id" alt="Scene @sc.SceneIndex" style="width:100%; aspect-ratio:9/16; object-fit:cover; display:block;" />
+                                }
+                                else
+                                {
+                                    <div style="width:100%; aspect-ratio:9/16; display:grid; place-items:center; color:var(--sp-muted); font-size:12px; background:var(--sp-surface-2);">
+                                        No image yet
+                                    </div>
+                                }
+                                <div style="padding:8px; display:flex; flex-direction:column; gap:6px; flex:1;">
+                                    <div style="font-size:11px; color:var(--sp-muted);">
+                                        <strong>Scene @sc.SceneIndex</strong> · @sc.MotionPreset
+                                        @if (imgAsset is not null)
+                                        {
+                                            <span> · v@(imgAsset.Version)</span>
+                                        }
+                                    </div>
+                                    <div style="font-size:11px; color:#cbd5e1; line-height:1.35; flex:1;">
+                                        @(sc.ImagePrompt.Length > 90 ? sc.ImagePrompt[..90] + "…" : sc.ImagePrompt)
+                                    </div>
+                                    <button class="sp-btn sp-btn-ghost" style="padding:5px 8px; font-size:11px;" @onclick="() => RegenerateSceneImageAsync(ep, sc)" disabled="@_busy">
+                                        Regenerate Image
+                                    </button>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                </div>
+            }
         </div>
     }
 }
@@ -115,14 +254,32 @@ else
     [Parameter] public Guid Id { get; set; }
 
     private Series? _series;
+    private List<MusicTrack> _musicTracks = [];
+    private bool _ffmpegAvailable;
+    private string? _ffmpegDetail;
     private bool _busy;
     private string? _message;
     private string? _error;
 
     protected override async Task OnInitializedAsync()
     {
+        var (ok, detail) = await RenderService.CheckFfmpegAsync();
+        _ffmpegAvailable = ok;
+        _ffmpegDetail = detail;
+
+        await using var db = await DbFactory.CreateDbContextAsync();
+        _musicTracks = await db.MusicTracks.Where(m => m.IsActive).OrderBy(m => m.Title).ToListAsync();
+
+        await ReloadAsync();
+    }
+
+    private async Task ReloadAsync()
+    {
         _series = await AgentRepo.GetSeriesWithDetailsAsync(Id);
     }
+
+    private async Task<string> GetUserIdAsync() =>
+        (await AuthState.GetAuthenticationStateAsync()).User.Identity?.Name ?? "owner";
 
     private async Task SaveEpisodeAsync(Episode ep)
     {
@@ -131,7 +288,7 @@ else
         _busy = true;
         try
         {
-            var userId = (await AuthState.GetAuthenticationStateAsync()).User.Identity?.Name ?? "owner";
+            var userId = await GetUserIdAsync();
             ep.RebuildFullNarration();
             var revoked = ep.RevokeApprovalIfModified(userId, DateTimeOffset.UtcNow, "Edited in Series Script Editor.");
             ep.UpdatedAtUtc = DateTimeOffset.UtcNow;
@@ -146,7 +303,7 @@ else
         }
     }
 
-    private async Task RegenerateAsync(Episode ep)
+    private async Task RegenerateScriptAsync(Episode ep)
     {
         if (_series is null) return;
         _message = null;
@@ -154,15 +311,127 @@ else
         _busy = true;
         try
         {
-            var userId = (await AuthState.GetAuthenticationStateAsync()).User.Identity?.Name ?? "owner";
-            var res = await PlanningService.RegenerateEpisodeScriptAsync(_series.Id, ep.Id, userId);
-            if (!res.Succeeded)
+            var res = await PlanningService.RegenerateEpisodeScriptAsync(_series.Id, ep.Id, await GetUserIdAsync());
+            if (!res.Succeeded) { _error = res.ErrorMessage; return; }
+            await ReloadAsync();
+            _message = $"Regenerated script for Part {ep.PartNumber}.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task GenerateAssetsAsync(Episode ep)
+    {
+        _message = null;
+        _error = null;
+        _busy = true;
+        try
+        {
+            var res = await AssetService.GenerateAllForEpisodeAsync(ep.Id, await GetUserIdAsync());
+            if (!res.Succeeded) { _error = res.ErrorMessage; return; }
+            await ReloadAsync();
+            _message = $"Generated {res.VoiceoversGenerated} voiceover and {res.ImagesGenerated} scene images for Part {ep.PartNumber} (est. cost: ${res.TotalCostUsd:F4}).";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RegenerateVoiceAsync(Episode ep)
+    {
+        _message = null;
+        _error = null;
+        _busy = true;
+        try
+        {
+            var res = await AssetService.RegenerateVoiceoverAsync(ep.Id, await GetUserIdAsync());
+            if (!res.Succeeded) { _error = res.ErrorMessage; return; }
+            await ReloadAsync();
+            _message = $"Regenerated voiceover for Part {ep.PartNumber}.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RegenerateSceneImageAsync(Episode ep, EpisodeScene sc)
+    {
+        _message = null;
+        _error = null;
+        _busy = true;
+        try
+        {
+            var res = await AssetService.RegenerateSceneImageAsync(ep.Id, sc.Id, await GetUserIdAsync());
+            if (!res.Succeeded) { _error = res.ErrorMessage; return; }
+            await ReloadAsync();
+            _message = $"Regenerated image for Part {ep.PartNumber}, Scene {sc.SceneIndex}.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RenderVideoAsync(Episode ep)
+    {
+        _message = null;
+        _error = null;
+        _busy = true;
+        try
+        {
+            await AgentRepo.SaveChangesAsync(); // persist music selection if changed
+            var res = await RenderService.RenderEpisodeVideoAsync(ep.Id, await GetUserIdAsync());
+            if (!res.Succeeded) { _error = res.ErrorMessage; return; }
+            await ReloadAsync();
+            _message = $"Rendered 1080×1920 MP4 for Part {ep.PartNumber} ({res.SizeBytes / 1024} KB, {res.DurationMs / 1000.0:F1}s). Moved to ReadyForReview.";
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task FetchSourcesAsync(Episode ep)
+    {
+        if (_series is null) return;
+        _message = null;
+        _error = null;
+        _busy = true;
+        try
+        {
+            var found = await SourceResearcher.SearchAsync(_series.Topic, _series.ContentType, maxResults: 5);
+            if (found.Count == 0)
             {
-                _error = res.ErrorMessage;
+                _error = "No matching RSS articles found for this topic. Try broader keywords or verify feed connectivity.";
                 return;
             }
-            _series = await AgentRepo.GetSeriesWithDetailsAsync(Id);
-            _message = $"Regenerated script for Part {ep.PartNumber}.";
+
+            await using var db = await DbFactory.CreateDbContextAsync();
+            foreach (var c in found)
+            {
+                var exists = await db.EpisodeSources.AnyAsync(s => s.EpisodeId == ep.Id && s.Url == c.Url);
+                if (!exists)
+                {
+                    db.EpisodeSources.Add(new EpisodeSource
+                    {
+                        EpisodeId = ep.Id,
+                        Title = c.Title,
+                        Url = c.Url,
+                        Publisher = c.Publisher,
+                        PublishedAtUtc = c.PublishedAtUtc,
+                        ExcerptNote = c.ExcerptNote,
+                        RetrievedAtUtc = DateTimeOffset.UtcNow,
+                        VerifiedByUser = false
+                    });
+                }
+            }
+            await db.SaveChangesAsync();
+            await ReloadAsync();
+            _message = $"Attached {found.Count} source link(s) to Part {ep.PartNumber}. Review and verify each link before approving.";
         }
         finally
         {

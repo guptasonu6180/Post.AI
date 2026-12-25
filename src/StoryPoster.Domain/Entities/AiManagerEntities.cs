@@ -42,6 +42,10 @@ public class AutomationSettings
 
     public string ActiveAgentProvider { get; set; } = "Mock";
     public string ActiveAgentModel { get; set; } = "mock-manager-v1";
+    public string ActiveVoiceProvider { get; set; } = "Mock";
+    public string ActiveImageProvider { get; set; } = "Mock";
+    public string DefaultEnglishVoiceId { get; set; } = "en-IN-PrabhatNeural";
+    public string DefaultHindiVoiceId { get; set; } = "hi-IN-MadhurNeural";
     public int MaxToolCallsPerRun { get; set; } = 12;
 
     public string DailyDigestTimeLocal { get; set; } = "21:00";

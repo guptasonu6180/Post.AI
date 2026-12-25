@@ -76,23 +76,78 @@ public sealed class WriteScriptsToolHandler(IAgentRepository repository, SeriesP
     }
 }
 
-public sealed class CreateVideosToolHandler : IAgentToolHandler
+public sealed class CreateVideosToolHandler(
+    IAgentRepository repository,
+    AssetGenerationService assetService,
+    VideoRenderService renderService) : IAgentToolHandler
 {
     public string ToolName => AgentToolNames.CreateVideos;
 
     public AgentToolDefinition Definition { get; } = new(
         AgentToolNames.CreateVideos,
-        "Trigger voiceover, image generation, captioning, and FFmpeg 1080x1920 video rendering for scripted episodes.",
+        "Generate voiceovers, vertical scene images, ASS captions, and 1080x1920 MP4 videos for scripted episodes.",
         """{"type":"object","properties":{"seriesId":{"type":"string"}}}""");
 
-    public Task<AgentToolExecutionResult> ExecuteAsync(Guid agentRunId, string argumentsJson, CancellationToken cancellationToken = default) =>
-        Task.FromResult(new AgentToolExecutionResult(
-            true,
-            JsonSerializer.Serialize(new
+    public async Task<AgentToolExecutionResult> ExecuteAsync(Guid agentRunId, string argumentsJson, CancellationToken cancellationToken = default)
+    {
+        Guid? seriesId = null;
+        if (!string.IsNullOrWhiteSpace(argumentsJson))
+        {
+            using var doc = JsonDocument.Parse(argumentsJson);
+            if (doc.RootElement.TryGetProperty("seriesId", out var sidProp) && Guid.TryParse(sidProp.GetString(), out var parsed))
+                seriesId = parsed;
+        }
+
+        IReadOnlyList<Domain.Entities.Episode> targets;
+        if (seriesId.HasValue)
+        {
+            var series = await repository.GetSeriesWithDetailsAsync(seriesId.Value, cancellationToken);
+            targets = series?.Episodes.ToList() ?? [];
+        }
+        else
+        {
+            targets = await repository.GetEpisodesByStatusAsync(EpisodeApprovalStatus.ScriptGenerated, 10, cancellationToken);
+        }
+
+        var voices = 0;
+        var images = 0;
+        var videosRendered = 0;
+        var totalCost = 0m;
+        var errors = new List<string>();
+
+        foreach (var ep in targets)
+        {
+            var res = await assetService.GenerateAllForEpisodeAsync(ep.Id, "ai-manager", agentRunId, cancellationToken);
+            if (!res.Succeeded)
             {
-                status = "pending_phase_3_4",
-                message = "Video rendering pipeline (TTS, images, FFmpeg) will be activated in Phases 3 and 4."
-            })));
+                errors.Add($"Part {ep.PartNumber} assets: {res.ErrorMessage}");
+                break;
+            }
+            voices += res.VoiceoversGenerated;
+            images += res.ImagesGenerated;
+            totalCost += res.TotalCostUsd;
+
+            var vidRes = await renderService.RenderEpisodeVideoAsync(ep.Id, "ai-manager", cancellationToken);
+            if (!vidRes.Succeeded)
+            {
+                errors.Add($"Part {ep.PartNumber} render: {vidRes.ErrorMessage}");
+            }
+            else
+            {
+                videosRendered++;
+            }
+        }
+
+        return new(errors.Count == 0, JsonSerializer.Serialize(new
+        {
+            episodesProcessed = targets.Count,
+            voiceoversGenerated = voices,
+            imagesGenerated = images,
+            videosRendered,
+            totalCostUsd = totalCost,
+            errors
+        }));
+    }
 }
 
 public sealed class FillApprovalQueueToolHandler(IAgentRepository repository) : IAgentToolHandler

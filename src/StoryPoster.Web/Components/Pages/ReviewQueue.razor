@@ -1,0 +1,304 @@
+@page "/review"
+@rendermode InteractiveServer
+@attribute [Authorize]
+@using Microsoft.EntityFrameworkCore
+@using StoryPoster.Application.Services
+@using StoryPoster.Infrastructure.Persistence
+@inject IDbContextFactory<StoryPosterDbContext> DbFactory
+@inject EpisodeApprovalService ApprovalService
+@inject DailyDigestService DigestService
+@inject AuthenticationStateProvider AuthState
+@inject NavigationManager Navigation
+
+<PageTitle>Review Queue — StoryPoster</PageTitle>
+
+<div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:12px; margin-bottom:18px;">
+    <div>
+        <h1>Review Queue</h1>
+        <p class="sp-subtitle" style="margin-bottom:0;">Preview videos, verify sources &amp; AI disclosure, edit captions, and approve in batches. Nothing publishes without explicit approval.</p>
+    </div>
+    <button class="sp-btn sp-btn-ghost" @onclick="SendDigestNowAsync" disabled="@_busy">
+        ✉ Send Daily Digest Now
+    </button>
+</div>
+
+@if (!string.IsNullOrEmpty(_message))
+{
+    <div class="sp-alert-ok">@_message</div>
+}
+@if (!string.IsNullOrEmpty(_error))
+{
+    <div class="sp-alert">@_error</div>
+}
+
+<div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:18px;">
+    @foreach (var tab in _tabs)
+    {
+        <button class="sp-btn @(_filter == tab ? "" : "sp-btn-ghost")" @onclick="() => SetFilterAsync(tab)">
+            @tab
+        </button>
+    }
+</div>
+
+@if (_episodes.Count == 0)
+{
+    <div class="sp-card">
+        <p style="margin:0; color:var(--sp-muted);">No episodes in <strong>@_filter</strong>. Render a video in <a href="/series">Series Planner</a> to bring it into review.</p>
+    </div>
+}
+else
+{
+    @foreach (var ep in _episodes)
+    {
+        var activeVideo = ep.Assets
+            .Where(a => a.AssetType == AssetType.FinalVideo && a.IsActive)
+            .OrderByDescending(a => a.Version)
+            .FirstOrDefault();
+        var canApprove = ep.CanApprove(ep.Series.ContentType, out var blockReason);
+
+        <div class="sp-card" style="margin-bottom:18px;">
+            <div style="display:flex; gap:20px; flex-wrap:wrap; align-items:flex-start;">
+                <div style="width:200px; flex-shrink:0;">
+                    @if (activeVideo is not null)
+                    {
+                        <video controls preload="metadata" src="/media/@activeVideo.Id" style="width:100%; aspect-ratio:9/16; border-radius:8px; background:#000;"></video>
+                    }
+                    else
+                    {
+                        <div style="width:100%; aspect-ratio:9/16; border-radius:8px; background:var(--sp-surface-2); display:grid; place-items:center; color:var(--sp-muted); font-size:12px; text-align:center; padding:12px;">
+                            No rendered MP4 yet
+                        </div>
+                    }
+                </div>
+
+                <div style="flex:1; min-width:260px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+                        <div>
+                            <strong style="font-size:16px;">@ep.Series.Title — Part @ep.PartNumber</strong>
+                            <div style="font-size:12px; color:var(--sp-muted);">
+                                @ep.Series.ContentType · @ep.Series.LanguageCode · @ep.ScheduledLocalDateTime.ToString("yyyy-MM-dd HH:mm") IST
+                            </div>
+                        </div>
+                        <span class="sp-badge">@ep.ApprovalStatus</span>
+                    </div>
+
+                    <div class="sp-form-grid">
+                        <div class="sp-field">
+                            <label>Title</label>
+                            <input @bind="ep.CaptionTitle" />
+                        </div>
+                        <div class="sp-field">
+                            <label>Source Note</label>
+                            <input @bind="ep.SourceNote" />
+                        </div>
+                        <div class="sp-field">
+                            <label>Tradition Type (Mythology)</label>
+                            <select @bind="ep.TraditionType">
+                                @foreach (var tt in Enum.GetValues<TraditionType>())
+                                {
+                                    <option value="@tt">@tt</option>
+                                }
+                            </select>
+                        </div>
+                        <div class="sp-field" style="justify-content:center;">
+                            <label style="display:flex; align-items:center; gap:8px; cursor:pointer; color:var(--sp-text);">
+                                <input type="checkbox" @bind="ep.IsAiGenerated" />
+                                Mark as AI-generated on platforms
+                            </label>
+                        </div>
+                    </div>
+
+                    <div class="sp-field">
+                        <label>Caption Description</label>
+                        <textarea rows="2" @bind="ep.CaptionDescription"></textarea>
+                    </div>
+                    <div class="sp-field">
+                        <label>Hashtags (JSON)</label>
+                        <input @bind="ep.HashtagsJson" />
+                    </div>
+
+                    @if (ep.Sources.Count > 0)
+                    {
+                        <div style="margin:8px 0 12px; font-size:12px;">
+                            <strong>Cited Sources:</strong>
+                            @foreach (var src in ep.Sources)
+                            {
+                                <div style="display:flex; align-items:center; gap:8px; margin-top:4px;">
+                                    <input type="checkbox" @bind="src.VerifiedByUser" />
+                                    <a href="@src.Url" target="_blank" rel="noopener">@src.Title ↗</a>
+                                </div>
+                            }
+                        </div>
+                    }
+
+                    @if (!canApprove && ep.ApprovalStatus is EpisodeApprovalStatus.ReadyForReview or EpisodeApprovalStatus.Rejected)
+                    {
+                        <div class="sp-alert" style="margin-bottom:12px;">Cannot approve yet: @blockReason</div>
+                    }
+
+                    <div class="sp-field">
+                        <label>Reviewer Notes (optional)</label>
+                        <input @bind="_notesMap[ep.Id]" placeholder="Accuracy check / edit note" />
+                    </div>
+
+                    <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                        <button class="sp-btn sp-btn-ghost" @onclick="() => SaveEditsAsync(ep)" disabled="@_busy">Save Edits</button>
+                        <button class="sp-btn sp-btn-ok" @onclick="() => ApproveAsync(ep)" disabled="@(_busy || !canApprove)">✓ Approve</button>
+                        <button class="sp-btn sp-btn-danger" @onclick="() => RejectAsync(ep)" disabled="@_busy">✕ Reject</button>
+                        @if (ep.ApprovalStatus == EpisodeApprovalStatus.Approved)
+                        {
+                            <button class="sp-btn" @onclick="() => ScheduleAsync(ep)" disabled="@_busy">Schedule</button>
+                        }
+                        <a class="sp-btn sp-btn-ghost" href="/series/@ep.SeriesId">Open in Studio →</a>
+                    </div>
+
+                    @if (ep.Approvals.Count > 0)
+                    {
+                        <div style="margin-top:12px; font-size:11px; color:var(--sp-muted);">
+                            <strong>Audit Trail:</strong>
+                            @foreach (var a in ep.Approvals.OrderByDescending(x => x.CreatedAtUtc).Take(3))
+                            {
+                                <div>@a.CreatedAtUtc.ToString("yyyy-MM-dd HH:mm") UTC — <strong>@a.Action</strong> by @a.ReviewerUserId @(string.IsNullOrWhiteSpace(a.Notes) ? "" : $"({a.Notes})")</div>
+                            }
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+    }
+}
+
+@code {
+    private static readonly string[] _tabs = ["ReadyForReview", "Approved", "Scheduled", "Rejected", "All"];
+    private string _filter = "ReadyForReview";
+    private List<Episode> _episodes = [];
+    private readonly Dictionary<Guid, string> _notesMap = [];
+    private bool _busy;
+    private string? _message;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync() => await LoadAsync();
+
+    private async Task SetFilterAsync(string tab)
+    {
+        _filter = tab;
+        await LoadAsync();
+    }
+
+    private async Task LoadAsync()
+    {
+        await using var db = await DbFactory.CreateDbContextAsync();
+        var query = db.Episodes
+            .Include(e => e.Series)
+            .Include(e => e.Assets)
+            .Include(e => e.Sources)
+            .Include(e => e.Approvals)
+            .AsQueryable();
+
+        if (_filter != "All" && Enum.TryParse<EpisodeApprovalStatus>(_filter, out var status))
+            query = query.Where(e => e.ApprovalStatus == status);
+
+        _episodes = await query.OrderBy(e => e.ScheduledUtc).Take(50).ToListAsync();
+        foreach (var ep in _episodes)
+            _notesMap.TryAdd(ep.Id, "");
+    }
+
+    private async Task<string> GetUserAsync() =>
+        (await AuthState.GetAuthenticationStateAsync()).User.Identity?.Name ?? "owner";
+
+    private async Task SaveEditsAsync(Episode ep)
+    {
+        _busy = true; _message = null; _error = null;
+        try
+        {
+            await using var db = await DbFactory.CreateDbContextAsync();
+            var tracked = await db.Episodes
+                .Include(e => e.Assets)
+                .Include(e => e.Sources)
+                .Include(e => e.Approvals)
+                .FirstAsync(e => e.Id == ep.Id);
+
+            tracked.CaptionTitle = ep.CaptionTitle;
+            tracked.CaptionDescription = ep.CaptionDescription;
+            tracked.HashtagsJson = ep.HashtagsJson;
+            tracked.SourceNote = ep.SourceNote;
+            tracked.TraditionType = ep.TraditionType;
+            tracked.IsAiGenerated = ep.IsAiGenerated;
+            foreach (var src in tracked.Sources)
+            {
+                var updated = ep.Sources.FirstOrDefault(s => s.Id == src.Id);
+                if (updated is not null) src.VerifiedByUser = updated.VerifiedByUser;
+            }
+
+            var revoked = tracked.RevokeApprovalIfModified(await GetUserAsync(), DateTimeOffset.UtcNow, "Edited in Review Queue.");
+            tracked.UpdatedAtUtc = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync();
+            await LoadAsync();
+            _message = revoked
+                ? $"Saved '{ep.CaptionTitle}'. Prior approval was revoked because content changed."
+                : $"Saved '{ep.CaptionTitle}'.";
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task ApproveAsync(Episode ep)
+    {
+        _busy = true; _message = null; _error = null;
+        try
+        {
+            await SaveEditsAsync(ep);
+            var res = await ApprovalService.ApproveAsync(ep.Id, await GetUserAsync(), _notesMap.GetValueOrDefault(ep.Id));
+            if (!res.Succeeded) { _error = res.ErrorMessage; return; }
+            await LoadAsync();
+            _message = $"Approved '{ep.CaptionTitle}'.";
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task RejectAsync(Episode ep)
+    {
+        _busy = true; _message = null; _error = null;
+        try
+        {
+            var res = await ApprovalService.RejectAsync(ep.Id, await GetUserAsync(), _notesMap.GetValueOrDefault(ep.Id));
+            if (!res.Succeeded) { _error = res.ErrorMessage; return; }
+            await LoadAsync();
+            _message = $"Rejected '{ep.CaptionTitle}'.";
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task ScheduleAsync(Episode ep)
+    {
+        _busy = true; _message = null; _error = null;
+        try
+        {
+            var res = await ApprovalService.ScheduleApprovedEpisodeAsync(ep.Id);
+            if (!res.Succeeded) { _error = res.ErrorMessage; return; }
+            await LoadAsync();
+            _message = $"Scheduled '{ep.CaptionTitle}' across enabled social accounts.";
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task SendDigestNowAsync()
+    {
+        _busy = true; _message = null; _error = null;
+        try
+        {
+            var baseUrl = Navigation.BaseUri.TrimEnd('/');
+            var summary = await DigestService.SendDailyDigestAsync(baseUrl, ignoreKillSwitch: true);
+            if (summary.SkippedReason is not null)
+            {
+                _error = summary.SkippedReason;
+                return;
+            }
+            var details = string.Join(" | ", summary.Results.Select(r => $"{r.ChannelName}: {(r.Succeeded ? "Sent" : r.ErrorMessage)}"));
+            if (summary.Succeeded)
+                _message = $"Digest sent ({summary.ActionLinksCreated} action link tokens created). {details}";
+            else
+                _error = $"Digest generated {summary.ActionLinksCreated} action link tokens, but delivery failed: {details}";
+        }
+        finally { _busy = false; }
+    }
+}

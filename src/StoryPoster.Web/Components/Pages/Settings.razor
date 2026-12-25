@@ -3,11 +3,13 @@
 @attribute [Authorize]
 @inject IAgentRepository AgentRepo
 @inject IAgentChatClientResolver ClientResolver
+@inject IVoiceGeneratorResolver VoiceResolver
+@inject IImageGeneratorResolver ImageResolver
 
 <PageTitle>Settings &amp; Limits — StoryPoster</PageTitle>
 
 <h1>Settings &amp; AI Spending Limits</h1>
-<p class="sp-subtitle">Switch your AI Manager provider (Mock, Claude, Gemini) and enforce hard daily/monthly spending caps. API keys are never stored in the database or source code.</p>
+<p class="sp-subtitle">Switch your AI Manager, voice, and image providers and enforce hard daily/monthly spending caps. API keys are never stored in the database or source code.</p>
 
 @if (!string.IsNullOrEmpty(_savedMsg))
 {
@@ -17,20 +19,46 @@
 @if (_settings is not null)
 {
     <div class="sp-card" style="margin-bottom:20px;">
-        <h2 style="margin:0 0 14px; font-size:17px;">AI Manager Provider &amp; Hard Caps</h2>
+        <h2 style="margin:0 0 14px; font-size:17px;">Providers &amp; Hard Spending Caps</h2>
         <div class="sp-form-grid">
             <div class="sp-field">
-                <label>Active AI Manager Provider</label>
+                <label>AI Manager Provider</label>
                 <select @bind="_settings.ActiveAgentProvider">
-                    @foreach (var p in _providers)
+                    @foreach (var p in _chatProviders)
                     {
                         <option value="@p.ProviderName">@p.ProviderName (@(p.IsConfigured ? "Ready" : "Needs API key"))</option>
                     }
                 </select>
             </div>
             <div class="sp-field">
-                <label>Model Name</label>
+                <label>AI Manager Model</label>
                 <input @bind="_settings.ActiveAgentModel" placeholder="e.g., claude-haiku-4-5 or gemini-2.5-flash" />
+            </div>
+            <div class="sp-field">
+                <label>Voiceover Provider (TTS)</label>
+                <select @bind="_settings.ActiveVoiceProvider">
+                    @foreach (var p in _voiceProviders)
+                    {
+                        <option value="@p.ProviderName">@p.ProviderName (@(p.IsConfigured ? "Ready" : "Needs API key"))</option>
+                    }
+                </select>
+            </div>
+            <div class="sp-field">
+                <label>Image Provider</label>
+                <select @bind="_settings.ActiveImageProvider">
+                    @foreach (var p in _imageProviders)
+                    {
+                        <option value="@p.ProviderName">@p.ProviderName (@(p.IsConfigured ? "Ready" : "Needs API key"))</option>
+                    }
+                </select>
+            </div>
+            <div class="sp-field">
+                <label>Default English Voice (Azure)</label>
+                <input @bind="_settings.DefaultEnglishVoiceId" placeholder="en-IN-PrabhatNeural" />
+            </div>
+            <div class="sp-field">
+                <label>Default Hindi Voice (Azure)</label>
+                <input @bind="_settings.DefaultHindiVoiceId" placeholder="hi-IN-MadhurNeural" />
             </div>
             <div class="sp-field">
                 <label>Daily AI Limit (USD)</label>
@@ -65,10 +93,10 @@
         <h2 style="margin:0 0 10px; font-size:16px;">Provider Key Status (Read-Only)</h2>
         <table class="sp-table">
             <thead>
-                <tr><th>Provider</th><th>Status</th><th>Default Model</th><th>User Secret Key</th></tr>
+                <tr><th>Category</th><th>Provider</th><th>Status</th><th>Configuration Key / Notes</th></tr>
             </thead>
             <tbody>
-                @foreach (var p in _providers)
+                @foreach (var p in _chatProviders)
                 {
                     var keyName = p.ProviderName switch
                     {
@@ -76,31 +104,35 @@
                         "Gemini" => "AiProviders:Gemini:ApiKey",
                         _ => "(none required)"
                     };
-                    <tr>
-                        <td><strong>@p.ProviderName</strong></td>
-                        <td><span class="sp-badge">@(p.IsConfigured ? "Configured" : "Not configured")</span></td>
-                        <td><code>@p.DefaultModel</code></td>
-                        <td><code>@keyName</code></td>
-                    </tr>
+                    <tr><td>Agent</td><td><strong>@p.ProviderName</strong></td><td><span class="sp-badge">@(p.IsConfigured ? "Configured" : "Not configured")</span></td><td><code>@keyName</code></td></tr>
+                }
+                @foreach (var p in _voiceProviders)
+                {
+                    <tr><td>Voice</td><td><strong>@p.ProviderName</strong></td><td><span class="sp-badge">@(p.IsConfigured ? "Configured" : "Not configured")</span></td><td><code>@p.SetupHint</code></td></tr>
+                }
+                @foreach (var p in _imageProviders)
+                {
+                    <tr><td>Image</td><td><strong>@p.ProviderName</strong></td><td><span class="sp-badge">@(p.IsConfigured ? "Configured" : "Not configured")</span></td><td><code>@p.SetupHint</code></td></tr>
                 }
             </tbody>
         </table>
-        <p style="color:var(--sp-muted); font-size:12px; margin:12px 0 0;">
-            Configure keys safely via: <code>dotnet user-secrets set "AiProviders:Anthropic:ApiKey" "sk-..." --project src/StoryPoster.Web</code>
-        </p>
     </div>
 }
 
 @code {
     private AutomationSettings? _settings;
-    private IReadOnlyList<(string ProviderName, bool IsConfigured, string DefaultModel)> _providers = [];
+    private IReadOnlyList<(string ProviderName, bool IsConfigured, string DefaultModel)> _chatProviders = [];
+    private IReadOnlyList<(string ProviderName, bool IsConfigured, string SetupHint)> _voiceProviders = [];
+    private IReadOnlyList<(string ProviderName, bool IsConfigured, string SetupHint)> _imageProviders = [];
     private bool _busy;
     private string? _savedMsg;
 
     protected override async Task OnInitializedAsync()
     {
         _settings = await AgentRepo.GetSettingsAsync();
-        _providers = ClientResolver.ListProviders();
+        _chatProviders = ClientResolver.ListProviders();
+        _voiceProviders = VoiceResolver.ListProviders();
+        _imageProviders = ImageResolver.ListProviders();
     }
 
     private async Task SaveAsync()

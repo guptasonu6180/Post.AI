@@ -9,6 +9,10 @@ public static class DependencyInjection
         services.AddScoped<IKillSwitchGuard, KillSwitchGuard>();
         services.AddScoped<IAiBudgetGuard, AiBudgetGuard>();
         services.AddScoped<SeriesPlanningService>();
+        services.AddScoped<AssetGenerationService>();
+        services.AddScoped<VideoRenderService>();
+        services.AddScoped<DailyDigestService>();
+        services.AddScoped<WeeklyStrategyService>();
         services.AddScoped<AiManagerOrchestrator>();
 
         services.AddScoped<IAgentToolHandler, PlanSeriesToolHandler>();

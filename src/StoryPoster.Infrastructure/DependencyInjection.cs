@@ -40,10 +40,17 @@ public static class DependencyInjection
         services.Configure<MediaStorageOptions>(configuration.GetSection("MediaStorage"));
 
         services.AddSingleton<ITokenProtector, DataProtectionTokenProtector>();
-        services.AddSingleton<IMediaStorage, LocalMediaStorage>();
+        services.AddSingleton<LocalMediaStorage>();
+        services.AddHttpClient<CloudflareR2MediaStorage>();
+        services.AddTransient<IMediaStorage>(sp => sp.GetRequiredService<CloudflareR2MediaStorage>());
         services.AddScoped<INotificationService, DatabaseNotificationService>();
         services.AddScoped<IStoryPosterRepository, StoryPosterRepository>();
         services.AddScoped<IAgentRepository, AgentRepository>();
+        services.AddScoped<IActionLinkStore, ActionLinkStore>();
+        services.AddScoped<IWeeklyRecommendationStore, WeeklyRecommendationStore>();
+        services.AddScoped<IDigestSender, SmtpEmailDigestSender>();
+        services.AddHttpClient<TelegramDigestSender>();
+        services.AddTransient<IDigestSender>(sp => sp.GetRequiredService<TelegramDigestSender>());
         services.AddScoped<IDashboardQueries, DashboardQueries>();
 
         return services;

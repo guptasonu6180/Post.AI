@@ -22,6 +22,8 @@
     <ProjectReference Include="..\StoryPoster.Publishing.Abstractions\StoryPoster.Publishing.Abstractions.csproj" />
     <ProjectReference Include="..\StoryPoster.Agent\StoryPoster.Agent.csproj" />
     <ProjectReference Include="..\StoryPoster.Providers.AI\StoryPoster.Providers.AI.csproj" />
+    <ProjectReference Include="..\StoryPoster.Publishing.YouTube\StoryPoster.Publishing.YouTube.csproj" />
+    <ProjectReference Include="..\StoryPoster.Publishing.Meta\StoryPoster.Publishing.Meta.csproj" />
   </ItemGroup>
 
 </Project>

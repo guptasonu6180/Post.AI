@@ -40,6 +40,11 @@ public sealed class MockAgentChatClient : IAgentChatClient
                 return Task.FromResult(CallTool(AgentToolNames.ReadAnalytics, "{}"));
             }
 
+            if (lower.Contains("video") || lower.Contains("voice") || lower.Contains("image") || lower.Contains("asset"))
+            {
+                return Task.FromResult(CallTool(AgentToolNames.CreateVideos, "{}"));
+            }
+
             if (lower.Contains("queue") || lower.Contains("review"))
             {
                 return Task.FromResult(CallTool(AgentToolNames.FillApprovalQueue, "{}"));

@@ -2,6 +2,8 @@
 @rendermode InteractiveServer
 @attribute [Authorize]
 @inject AiManagerOrchestrator Orchestrator
+@inject WeeklyStrategyService WeeklyStrategy
+@inject IWeeklyRecommendationStore RecommendationStore
 @inject IAiBudgetGuard BudgetGuard
 @inject IAgentRepository AgentRepo
 @inject IAgentChatClientResolver ClientResolver
@@ -80,6 +82,44 @@
     </div>
 }
 
+<div class="sp-card" style="margin-bottom:20px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <h2 style="margin:0; font-size:17px;">Weekly AI Strategy Recommendations</h2>
+        <button class="sp-btn sp-btn-ghost" @onclick="GenerateWeeklyAsync" disabled="@_busy">✨ Generate Weekly Strategy Now</button>
+    </div>
+    @if (_recommendations.Count == 0)
+    {
+        <p style="color:var(--sp-muted); margin:0;">No weekly recommendations yet. Runs automatically every Monday 08:00 IST.</p>
+    }
+    else
+    {
+        @foreach (var rec in _recommendations)
+        {
+            <div style="border-top:1px solid var(--sp-border); padding:10px 0;">
+                <div style="display:flex; justify-content:space-between; align-items:center;">
+                    <strong>Week of @rec.WeekStartLocal.ToString("yyyy-MM-dd")</strong>
+                    <div style="display:flex; gap:6px; align-items:center;">
+                        <span class="sp-badge">@rec.Status</span>
+                        @if (rec.Status == RecommendationStatus.New)
+                        {
+                            <button class="sp-btn sp-btn-ok" style="padding:4px 8px; font-size:11px;" @onclick="() => UpdateRecStatusAsync(rec.Id, RecommendationStatus.Accepted)">Accept</button>
+                            <button class="sp-btn sp-btn-ghost" style="padding:4px 8px; font-size:11px;" @onclick="() => UpdateRecStatusAsync(rec.Id, RecommendationStatus.Dismissed)">Dismiss</button>
+                        }
+                    </div>
+                </div>
+                <div style="font-size:12px; color:var(--sp-muted); margin:4px 0;">@rec.Rationale</div>
+                <div style="font-size:12px;">
+                    <strong>Suggested IST times:</strong> <code>@rec.SuggestedPostingTimesJson</code>
+                </div>
+                <div style="font-size:12px; margin-top:4px;">
+                    <strong>Suggested topics:</strong>
+                    <div class="sp-code" style="margin-top:4px;">@rec.SuggestedTopicsJson</div>
+                </div>
+            </div>
+        }
+    }
+</div>
+
 <div class="sp-card">
     <h2 style="margin:0 0 12px; font-size:17px;">Recent Agent Runs</h2>
     @if (_runs.Count == 0)
@@ -117,6 +157,7 @@
     private AiBudgetStatus? _budget;
     private IReadOnlyList<AgentRun> _runs = [];
     private IReadOnlyList<AgentActionLog> _selectedActions = [];
+    private IReadOnlyList<WeeklyRecommendation> _recommendations = [];
 
     protected override async Task OnInitializedAsync() => await RefreshAsync();
 
@@ -125,6 +166,24 @@
         _settings = await AgentRepo.GetSettingsAsync();
         _budget = await BudgetGuard.GetStatusAsync();
         _runs = await AgentRepo.GetRecentRunsAsync(20);
+        _recommendations = await RecommendationStore.GetRecentAsync(5);
+    }
+
+    private async Task GenerateWeeklyAsync()
+    {
+        _busy = true;
+        try
+        {
+            await WeeklyStrategy.GenerateWeeklyRecommendationsAsync(ignoreKillSwitch: true);
+            await RefreshAsync();
+        }
+        finally { _busy = false; }
+    }
+
+    private async Task UpdateRecStatusAsync(Guid id, RecommendationStatus status)
+    {
+        await RecommendationStore.UpdateStatusAsync(id, status);
+        await RefreshAsync();
     }
 
     private async Task RunAsync()

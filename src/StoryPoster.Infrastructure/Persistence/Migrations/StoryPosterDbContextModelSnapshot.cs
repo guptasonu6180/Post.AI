@@ -416,6 +416,20 @@ namespace StoryPoster.Infrastructure.Persistence.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("nvarchar(50)");
 
+                    b.Property<string>("ActiveImageProvider")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)")
+                        .HasDefaultValue("Mock");
+
+                    b.Property<string>("ActiveVoiceProvider")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)")
+                        .HasDefaultValue("Mock");
+
                     b.Property<decimal>("DailyAiBudgetUsd")
                         .HasPrecision(10, 4)
                         .HasColumnType("decimal(10,4)");
@@ -424,6 +438,20 @@ namespace StoryPoster.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasMaxLength(10)
                         .HasColumnType("nvarchar(10)");
+
+                    b.Property<string>("DefaultEnglishVoiceId")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)")
+                        .HasDefaultValue("en-IN-PrabhatNeural");
+
+                    b.Property<string>("DefaultHindiVoiceId")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)")
+                        .HasDefaultValue("hi-IN-MadhurNeural");
 
                     b.Property<int>("DigestChannel")
                         .HasColumnType("int");

@@ -35,6 +35,7 @@ public sealed class StoryPosterRepository(StoryPosterDbContext dbContext) : ISto
     public Task<Episode?> GetEpisodeWithDetailsAsync(Guid episodeId, CancellationToken cancellationToken = default) =>
         dbContext.Episodes
             .Include(e => e.Series)
+            .Include(e => e.MusicTrack)
             .Include(e => e.Scenes)
             .Include(e => e.Assets)
             .Include(e => e.Sources)
